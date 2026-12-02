@@ -684,9 +684,8 @@ async function checkGitBuilds() {
 	);
 	/** @type {Array<{ name: string, app?: { slug?: string } }>} */
 	const runs = res.json?.check_runs ?? [];
-	const cloudflareRuns = runs.filter((run) =>
-		/cloudflare/i.test(`${run.app?.slug ?? ''} ${run.name}`)
-	);
+	// Nur der App-Slug zählt: Auch eigene Actions-Jobs tragen „Cloudflare“ im Namen.
+	const cloudflareRuns = runs.filter((run) => /cloudflare/i.test(run.app?.slug ?? ''));
 	if (cloudflareRuns.length === 0)
 		report('Cloudflare', 'Git-Builds', 'ok', 'aus: Deploy nur über GitHub Actions');
 	else
