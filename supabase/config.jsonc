@@ -470,6 +470,15 @@
     // },
   },
 
+  // Edge Functions. Das JWT prüft die Function selbst (auth.getUser), damit auch die neuen
+  // asymmetrischen Signaturschlüssel funktionieren. Alle Functions teilen sich functions/deno.json.
+  "functions": {
+    "extract": {
+      "verify_jwt": false,
+      "import_map": "./functions/deno.json"
+    }
+  },
+
   "analytics": {
     "enabled": true,
     "port": 54327,

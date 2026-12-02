@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { leereWerte, pruefe, werteAus, type FormWerte } from './giveaway-form';
+import type { Extraktion } from '#shared/extraction-schema.ts';
+import {
+	leereWerte,
+	markierungAus,
+	pruefe,
+	werteAus,
+	werteAusExtraktion,
+	type FormWerte
+} from './giveaway-form';
 import type { Giveaway } from './list';
 
 function werte(overrides: Partial<FormWerte> = {}): FormWerte {
@@ -126,5 +134,54 @@ describe('werteAus', () => {
 			min_alter: 16,
 			warnungen: ['Kauf nötig']
 		});
+	});
+});
+
+describe('KI-Ergebnis im Formular', () => {
+	const extraktion: Extraktion = {
+		ist_gewinnspiel: true,
+		veranstalter: '@marke',
+		gewinn: 'Kopfhörer',
+		ende: '2026-12-24T23:59',
+		ende_unsicher: false,
+		regionen: ['DE', 'AT'],
+		min_alter: 18,
+		aufgaben: ['folgen', 'kommentieren'],
+		teilnahmebedingungen_url: null,
+		warnungen: ['Kauf nötig', 'Nur mit öffentlichem Profil'],
+		unsichere_felder: ['min_alter']
+	};
+	const url = 'https://www.instagram.com/p/AbCdE12345/';
+
+	it('füllt das Formular so, dass es ohne Änderung gespeichert werden kann', () => {
+		const werte = werteAusExtraktion(extraktion, url);
+		expect(werte).toMatchObject({
+			veranstalter: '@marke',
+			ende: '2026-12-24T23:59',
+			minAlter: '18',
+			teilnahmebedingungen: '',
+			warnungen: 'Kauf nötig\nNur mit öffentlichem Profil'
+		});
+		const ergebnis = pruefe(werte);
+		expect(ergebnis.ok).toBe(true);
+		if (ergebnis.ok) {
+			expect(ergebnis.daten.ends_at).toBe('2026-12-24T22:59:00.000Z');
+			expect(ergebnis.daten.warnungen).toEqual(['Kauf nötig', 'Nur mit öffentlichem Profil']);
+		}
+	});
+
+	it('markiert unsichere und leere Pflichtangaben, aber kein fehlendes Mindestalter', () => {
+		expect(markierungAus(extraktion)).toEqual({ minAlter: true });
+		expect(
+			markierungAus({
+				...extraktion,
+				gewinn: null,
+				ende: '2026-12-24T23:59',
+				ende_unsicher: true,
+				regionen: [],
+				min_alter: null,
+				unsichere_felder: ['teilnahmebedingungen_url']
+			})
+		).toEqual({ gewinn: true, ende: true, regionen: true, teilnahmebedingungen: true });
 	});
 });

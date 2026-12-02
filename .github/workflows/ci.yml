@@ -82,6 +82,15 @@ jobs:
           --remote="$SUPABASE_PROJECT_REF"
           --password "$SUPABASE_DB_PASSWORD"
           --yes --agent no
+      # Bündelt serverseitig (kein Docker nötig). Den API-Key für Claude setzt man einmalig
+      # als Secret der Edge Functions, siehe README.
+      - name: Edge Functions veröffentlichen
+        run: >-
+          pnpm exec supabase functions deploy extract
+          --remote="$SUPABASE_PROJECT_REF"
+          --import-map supabase/functions/deno.json
+          --no-verify-jwt --use-api
+          --yes --agent no
       - name: App bauen
         run: pnpm build
       - name: Auf Cloudflare veröffentlichen

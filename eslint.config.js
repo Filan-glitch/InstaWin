@@ -11,7 +11,14 @@ const gitignorePath = path.resolve(import.meta.dirname, '.gitignore');
 export default defineConfig(
 	includeIgnoreFile(gitignorePath),
 	// Generiert von `pnpm db:types`; Edge Functions prüft Deno (`pnpm check:functions`).
-	{ ignores: ['src/lib/database.types.ts', 'supabase/functions/*/index.ts', 'supabase/.temp/'] },
+	{
+		ignores: [
+			'src/lib/database.types.ts',
+			'supabase/functions/*/**',
+			'!supabase/functions/_shared/**',
+			'supabase/.temp/'
+		]
+	},
 	js.configs.recommended,
 	ts.configs.recommendedTypeChecked,
 	svelte.configs.recommended,

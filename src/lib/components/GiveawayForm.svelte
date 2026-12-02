@@ -7,7 +7,7 @@
 		REGIONEN,
 		type Aufgabe
 	} from '#shared/regions.ts';
-	import type { FormFehler, FormWerte } from '#lib/giveaway-form.ts';
+	import type { FormFehler, FormWerte, Markierung } from '#lib/giveaway-form.ts';
 
 	interface Props {
 		werte: FormWerte;
@@ -15,6 +15,8 @@
 		busy: boolean;
 		submitLabel: string;
 		onsubmit: () => void;
+		/** Felder, die die KI unsicher oder gar nicht ausgefüllt hat. Bearbeiten nimmt die Markierung weg. */
+		markiert?: Markierung;
 		/** Platz unter dem Link-Feld, z. B. für den Hinweis „schon eingetragen“. */
 		nachLink?: Snippet;
 		/** Weitere Knöpfe neben „Speichern“. */
@@ -27,6 +29,7 @@
 		busy,
 		submitLabel,
 		onsubmit,
+		markiert = $bindable({}),
 		nachLink,
 		aktionen
 	}: Props = $props();
@@ -35,11 +38,19 @@
 		return liste.includes(wert) ? liste.filter((x) => x !== wert) : [...liste, wert];
 	}
 
+	function geprueft(feld: keyof FormWerte) {
+		if (markiert[feld]) markiert = { ...markiert, [feld]: false };
+	}
+
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		onsubmit();
 	}
 </script>
+
+{#snippet pruefen(feld: keyof FormWerte)}
+	{#if markiert[feld]}<span class="pruefen-hinweis">bitte prüfen</span>{/if}
+{/snippet}
 
 <form class="flex flex-col gap-5" onsubmit={submit} novalidate>
 	<div>
@@ -59,8 +70,8 @@
 		{@render nachLink?.()}
 	</div>
 
-	<div>
-		<label class="label" for="gewinn">Was gibt es zu gewinnen?</label>
+	<div class:pruefen={markiert.gewinn} oninput={() => geprueft('gewinn')}>
+		<label class="label" for="gewinn">Was gibt es zu gewinnen? {@render pruefen('gewinn')}</label>
 		<input
 			id="gewinn"
 			class="input"
@@ -72,8 +83,8 @@
 		{#if fehler.gewinn}<p class="field-error">{fehler.gewinn}</p>{/if}
 	</div>
 
-	<div>
-		<label class="label" for="veranstalter">Veranstalter</label>
+	<div class:pruefen={markiert.veranstalter} oninput={() => geprueft('veranstalter')}>
+		<label class="label" for="veranstalter">Veranstalter {@render pruefen('veranstalter')}</label>
 		<input
 			id="veranstalter"
 			class="input"
@@ -84,8 +95,8 @@
 		{#if fehler.veranstalter}<p class="field-error">{fehler.veranstalter}</p>{/if}
 	</div>
 
-	<div>
-		<label class="label" for="ende">Endet am (deutsche Zeit)</label>
+	<div class:pruefen={markiert.ende} oninput={() => geprueft('ende')}>
+		<label class="label" for="ende">Endet am (deutsche Zeit) {@render pruefen('ende')}</label>
 		<input
 			id="ende"
 			class="input"
@@ -104,15 +115,18 @@
 		</label>
 	</div>
 
-	<fieldset>
-		<legend class="label">Wer darf mitmachen?</legend>
+	<fieldset class:pruefen={markiert.regionen}>
+		<legend class="label">Wer darf mitmachen? {@render pruefen('regionen')}</legend>
 		<div class="flex flex-wrap gap-2">
 			{#each REGIONEN as region (region)}
 				<button
 					type="button"
 					class="chip"
 					aria-pressed={werte.regionen.includes(region)}
-					onclick={() => (werte.regionen = toggle(werte.regionen, region))}
+					onclick={() => {
+						werte.regionen = toggle(werte.regionen, region);
+						geprueft('regionen');
+					}}
 				>
 					{REGION_LABEL[region]}
 				</button>
@@ -120,8 +134,8 @@
 		</div>
 	</fieldset>
 
-	<div>
-		<label class="label" for="alter">Mindestalter</label>
+	<div class:pruefen={markiert.minAlter} oninput={() => geprueft('minAlter')}>
+		<label class="label" for="alter">Mindestalter {@render pruefen('minAlter')}</label>
 		<input
 			id="alter"
 			class="input w-32"
@@ -135,15 +149,18 @@
 		{#if fehler.minAlter}<p class="field-error">{fehler.minAlter}</p>{/if}
 	</div>
 
-	<fieldset>
-		<legend class="label">Aufgaben</legend>
+	<fieldset class:pruefen={markiert.aufgaben}>
+		<legend class="label">Aufgaben {@render pruefen('aufgaben')}</legend>
 		<div class="flex flex-wrap gap-2">
 			{#each AUFGABEN as aufgabe (aufgabe)}
 				<button
 					type="button"
 					class="chip"
 					aria-pressed={werte.aufgaben.includes(aufgabe)}
-					onclick={() => (werte.aufgaben = toggle<Aufgabe>(werte.aufgaben, aufgabe))}
+					onclick={() => {
+						werte.aufgaben = toggle<Aufgabe>(werte.aufgaben, aufgabe);
+						geprueft('aufgaben');
+					}}
 				>
 					{AUFGABEN_LABEL[aufgabe]}
 				</button>
@@ -151,8 +168,13 @@
 		</div>
 	</fieldset>
 
-	<div>
-		<label class="label" for="tb">Teilnahmebedingungen (Link)</label>
+	<div
+		class:pruefen={markiert.teilnahmebedingungen}
+		oninput={() => geprueft('teilnahmebedingungen')}
+	>
+		<label class="label" for="tb">
+			Teilnahmebedingungen (Link) {@render pruefen('teilnahmebedingungen')}
+		</label>
 		<input
 			id="tb"
 			class="input"

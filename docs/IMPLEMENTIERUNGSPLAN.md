@@ -6,7 +6,7 @@ Grundlage ist das Konzept „Gewinnspiel-Radar – Techstack & Architektur“ (C
 
 Ziel dieses Plans: aus dem Konzept einen umsetzbaren Bauplan machen, mit Repo-Struktur, Datenbankschema, Schnittstellen, Phasen und Tests. Wir gehen **direkt zum MVP** (kein Claude-Artifact-Prototyp). Zieltermin MVP: **Mo 7.12.2026**, Saisonende 24.12.
 
-**Stand 2.12.2026:** Phase 0 bis 2 sind umgesetzt und getestet, Phase 0–1 laufen schon in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 3.
+**Stand 2.12.2026:** Phase 0 bis 3 sind umgesetzt und getestet, Phase 0–1 laufen schon in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 4.
 
 ---
 
@@ -173,13 +173,13 @@ InstaWin/
 
 ### Edge Function `extract`
 
-- Eingabe: `{ url: string, text?: string (max. 5.000 Zeichen), images?: string[] (max. 3, je max. 1,5 MB Base64) }`. CORS nur für die App-Domain.
-- Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ends_at` (ISO oder null), `ends_at_unsicher`, `regionen` (enum DE/AT/CH/EU/weltweit/US/unbekannt), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`.
-- Aufruf:
+- Eingabe: `{ url: string, text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
+- Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ende` (deutsche Ortszeit `YYYY-MM-DDTHH:MM` oder null), `ende_unsicher`, `regionen` (DE/AT/CH/EU/weltweit/US; nichts genannt = leere Liste), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`. Das Schema für Claude ist bewusst locker; `normalisiere()` prüft danach streng (echtes Datum, nur http(s)-Links, Alter 0–99, Längen wie in der Datenbank) und markiert verworfene Felder als unsicher.
+- Aufruf (`extract/handler.ts`, SDK `@anthropic-ai/sdk` 1.14.0 fest in `functions/deno.json`):
   ```ts
   const res = await client.messages.parse({
   	model: 'claude-haiku-5-5',
-  	max_tokens: 4000,
+  	max_tokens: 8000, // Puffer für adaptives Denken, das mitzählt
   	output_config: { effort: 'low', format: zodOutputFormat(GiveawayExtraction) },
   	system: SYSTEM_PROMPT, // Kern-Prompt aus dem Konzept + Regeln für Regionen, Aufgaben, Fake-Merkmale
   	messages: [
@@ -187,14 +187,14 @@ InstaWin/
   			role: 'user',
   			content: [
   				...imageBlocks,
-  				{ type: 'text', text: `Heute: ${heute} (Europe/Berlin)\nURL: ${url}\n\n${text}` }
+  				{ type: 'text', text: nutzerText(jetzt, url, text) } // Datum in deutscher Zeit, Post-Text in <post>…</post>
   			]
   		}
   	]
   });
   ```
-- Fehler: `stop_reason === "refusal"` oder `"max_tokens"`, oder `parsed_output === null`, liefert 422 mit „Bitte von Hand ausfüllen“. Haiku 5.5 hat bei Ablehnungen keinen serverseitigen Ersatz. Bei 429 oder 5xx wiederholt das SDK selbst. Jeder Aufruf landet in `extraction_log`.
-- Kostenschutz: 50 Aufrufe pro Person und Tag, dazu ein Ausgabenlimit in der Claude Console.
+- Fehler: `stop_reason === "refusal"` oder `"max_tokens"`, `parsed_output === null` oder eine Antwort, die nicht zum Schema passt, liefert 422 mit „Bitte von Hand ausfüllen“. Haiku 5.5 hat bei Ablehnungen keinen serverseitigen Ersatz. Bei 429 oder 5xx wiederholt das SDK selbst (2×, Timeout 60 s); bleibt es dabei, kommt 503 „KI gerade nicht erreichbar“. Ohne API-Key 503 „noch nicht eingerichtet“. Jeder Aufruf landet in `extraction_log` (Tokens, ok ja/nein).
+- Kostenschutz: 50 Aufrufe pro Person und Tag (deutsche Zeit, zählt `extractions_today()`, nur für den Service-Key aufrufbar), dazu ein Ausgabenlimit in der Claude Console. Das Limit greift vor dem Claude-Aufruf.
 
 ### Edge Function `send-reminders`
 
@@ -236,7 +236,9 @@ InstaWin/
 - **Phase 2 fertig:** Stores für Gewinnspiele mit Realtime (`giveaways.svelte.ts`), Profil und eine gemeinsame Uhr; Liste „endet bald zuerst“ mit Status-Filter und „Nur, wo ich mitmachen darf“ (Filter bleibt pro Gerät gespeichert); Status-Schalter mit sofortiger Anzeige und Rücksprung bei Fehler; `/neu` mit Vorbefüllung aus `?url=`/`?text=` und Dublettenhinweis; `/g/[id]` mit Details, „Wer hat mitgemacht?“, Bearbeiten für alle, Löschen nur für den Ersteller; `/archiv` in 30er-Seiten; untere Navigation. Zeiten werden immer in deutscher Zeit eingegeben und angezeigt, unabhängig von der Zeitzone des Geräts.
 - **Tests Phase 2:** 43 Unit-Tests (u. a. Zeitumrechnung über die Zeitumstellung, Countdown-Texte, Sortierung und Filter, Formularprüfung), 36 pgTAP-Tests (neu: Upsert des eigenen Status, fremder Status unveränderbar, Gruppe beim Bearbeiten fest, gleicher Post in zwei Gruppen erlaubt, Löschen mit Kaskade, Realtime-Publication).
 
-**Von dir nötig (kann ich nicht übernehmen):** Für Phase 3 den Claude-API-Key als Edge-Function-Secret in Supabase (README, Abschnitt „Deploy“).
+- **Phase 3 fertig:** Edge Function `extract` (Claude Haiku 5.5 mit Structured Outputs, Prompt in `extract/prompt.ts`), Migration `extractions_today()` für das Tageslimit, `/neu` mit Post-Text (aus dem Teilen-Menü vorbefüllt), bis zu 3 Screenshots (im Browser auf max. 1568 px und 1,5 MB verkleinert, werden nicht gespeichert), Knopf „Mit KI ausfüllen“, gelb markierten Feldern zum Prüfen (Markierung verschwindet beim Bearbeiten), Warnungen und Hinweis, wenn es kein Gewinnspiel ist. Der Post-Text wird als `rohtext` gespeichert. Deploy: `supabase functions deploy extract --use-api` im Deploy-Job; der Verbindungstest prüft Secret, Function, CORS und die Ablehnung ohne Anmeldung.
+- **Abweichungen Phase 3:** Ende als deutsche Ortszeit statt ISO-Zeitstempel (passt direkt ins Formular, Umrechnung wie bei der Handeingabe); `max_tokens` 8000 statt 4000; Region „unbekannt“ gibt es für die KI nicht (nichts genannt = leer); Tageslimit als SQL-Funktion statt Zählung im Code.
+- **Tests Phase 3:** 51 Unit-Tests (neu: `normalisiere()`, Formular aus KI-Ergebnis), 9 Deno-Tests der Function mit nachgebautem Claude (CORS, Anmeldung, Eingabeprüfung, Tageslimit vor dem Aufruf, Anfrage-Parameter, Ablehnung, Schemafehler, Überlastung), 41 pgTAP-Tests (neu: Tagesgrenze um Mitternacht deutscher Zeit, Rechte auf `extractions_today()` und `extraction_log`). Dazu ein Ende-zu-Ende-Test im Browser mit der echten Function und einem Claude-Nachbau.
 
 ---
 

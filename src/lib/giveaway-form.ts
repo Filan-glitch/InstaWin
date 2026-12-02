@@ -2,6 +2,7 @@
 // Phase 3 füllt dasselbe Formular mit dem Ergebnis der KI vor.
 import { z } from 'zod';
 import { findInstagramLink } from '#shared/instagram.ts';
+import type { Extraktion, UnsicheresFeld } from '#shared/extraction-schema.ts';
 import { AUFGABEN, REGIONEN, type Aufgabe, type Region } from '#shared/regions.ts';
 import { ausEingabe, zuEingabe } from './time';
 import type { Giveaway } from './list';
@@ -25,6 +26,8 @@ export interface FormWerte {
 }
 
 export type FormFehler = Partial<Record<keyof FormWerte, string>>;
+/** Felder, die nach der KI-Vorbefüllung geprüft werden sollten. */
+export type Markierung = Partial<Record<keyof FormWerte, boolean>>;
 
 export type PruefErgebnis = { ok: true; daten: GiveawayInput } | { ok: false; fehler: FormFehler };
 
@@ -56,6 +59,48 @@ export function werteAus(g: Giveaway): FormWerte {
 		teilnahmebedingungen: g.teilnahmebedingungen_url ?? '',
 		warnungen: g.warnungen.join('\n')
 	};
+}
+
+const FELD_VON: Record<UnsicheresFeld, keyof FormWerte> = {
+	veranstalter: 'veranstalter',
+	gewinn: 'gewinn',
+	ende: 'ende',
+	regionen: 'regionen',
+	min_alter: 'minAlter',
+	aufgaben: 'aufgaben',
+	teilnahmebedingungen_url: 'teilnahmebedingungen'
+};
+
+/** Übernimmt das Ergebnis der KI ins Formular. Der Link bleibt, wie er ist. */
+export function werteAusExtraktion(e: Extraktion, url: string): FormWerte {
+	return {
+		url,
+		veranstalter: e.veranstalter ?? '',
+		gewinn: e.gewinn ?? '',
+		ende: e.ende ?? '',
+		endeUnsicher: e.ende_unsicher,
+		regionen: e.regionen,
+		minAlter: e.min_alter == null ? '' : String(e.min_alter),
+		aufgaben: e.aufgaben,
+		teilnahmebedingungen: e.teilnahmebedingungen_url ?? '',
+		warnungen: e.warnungen.join('\n')
+	};
+}
+
+/**
+ * Gelb markiert werden Felder, die die KI selbst als unsicher meldet, ein unsicheres Enddatum
+ * und die wichtigsten Felder, wenn sie leer geblieben sind. Fehlendes Mindestalter oder fehlende
+ * Teilnahmebedingungen sind normal und werden nicht markiert.
+ */
+export function markierungAus(e: Extraktion): Markierung {
+	const markiert: Markierung = {};
+	for (const feld of e.unsichere_felder) markiert[FELD_VON[feld]] = true;
+	if (e.ende_unsicher || !e.ende) markiert.ende = true;
+	if (!e.gewinn) markiert.gewinn = true;
+	if (!e.veranstalter) markiert.veranstalter = true;
+	if (e.regionen.length === 0) markiert.regionen = true;
+	if (e.aufgaben.length === 0) markiert.aufgaben = true;
+	return markiert;
 }
 
 const schema = z.object({
