@@ -5,6 +5,7 @@
 	import { auth } from '#lib/auth.svelte.ts';
 	import { errorMessage } from '#lib/errors.ts';
 	import { groups, inviteLink } from '#lib/groups.svelte.ts';
+	import { profile } from '#lib/profile.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
 
 	interface Member {
@@ -24,24 +25,18 @@
 	const currentYear = new Date().getFullYear();
 	const link = $derived(groups.current ? inviteLink(groups.current) : '');
 
+	// Formular einmalig mit dem geladenen Profil füllen; danach gehören die Felder der Eingabe.
 	$effect(() => {
-		const userId = auth.user?.id;
-		if (!userId) return;
-		void supabase
-			.from('profiles')
-			.select('display_name, land, geburtsjahr')
-			.eq('user_id', userId)
-			.single()
-			.then(({ data, error: err }) => {
-				if (err) {
-					error = errorMessage(err);
-					return;
-				}
-				displayName = data.display_name;
-				land = data.land ?? '';
-				geburtsjahr = data.geburtsjahr;
-				profileState = 'ready';
-			});
+		const p = profile.profil;
+		if (!p || profileState !== 'loading') return;
+		displayName = p.display_name;
+		land = p.land ?? '';
+		geburtsjahr = p.geburtsjahr;
+		profileState = 'ready';
+	});
+
+	$effect(() => {
+		if (profile.error) error = errorMessage(profile.error);
 	});
 
 	$effect(() => {
@@ -66,20 +61,17 @@
 		if (!auth.user) return;
 		profileState = 'saving';
 		error = null;
-		const { error: err } = await supabase
-			.from('profiles')
-			.update({
+		try {
+			await profile.save({
 				display_name: displayName.trim(),
 				land: land || null,
 				geburtsjahr: geburtsjahr || null
-			})
-			.eq('user_id', auth.user.id);
-		if (err) {
+			});
+			profileState = 'saved';
+		} catch (err) {
 			error = errorMessage(err);
 			profileState = 'ready';
-			return;
 		}
-		profileState = 'saved';
 	}
 
 	async function shareInvite() {
@@ -133,7 +125,7 @@
 		<div>
 			<h2 class="font-semibold">Dein Profil</h2>
 			<p class="mt-1 text-sm text-stone-500">
-				Land und Geburtsjahr steuern den Filter „für mich teilnahmeberechtigt“.
+				Land und Geburtsjahr steuern den Filter „Nur, wo ich mitmachen darf“.
 			</p>
 		</div>
 		<div>

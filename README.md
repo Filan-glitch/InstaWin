@@ -11,7 +11,7 @@ Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Link teilen, eine KI
 | ------------------- | ----------------------------------------------------------------------- |
 | 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI           |
 | 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil |
-| 2 Liste & Echtzeit  | offen                                                                   |
+| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv           |
 | 3 KI-Extraktion     | offen                                                                   |
 | 4 Teilen & PWA      | offen                                                                   |
 | 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)    |

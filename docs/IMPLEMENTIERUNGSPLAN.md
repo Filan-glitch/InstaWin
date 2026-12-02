@@ -6,7 +6,7 @@ Grundlage ist das Konzept „Gewinnspiel-Radar – Techstack & Architektur“ (C
 
 Ziel dieses Plans: aus dem Konzept einen umsetzbaren Bauplan machen, mit Repo-Struktur, Datenbankschema, Schnittstellen, Phasen und Tests. Wir gehen **direkt zum MVP** (kein Claude-Artifact-Prototyp). Zieltermin MVP: **Mo 7.12.2026**, Saisonende 24.12.
 
-**Stand 2.12.2026:** Phase 0 und 1 sind umgesetzt und getestet (siehe Abschnitt 6). Weiter geht es mit Phase 2.
+**Stand 2.12.2026:** Phase 0 bis 2 sind umgesetzt und getestet, Phase 0–1 laufen schon in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 3.
 
 ---
 
@@ -167,6 +167,8 @@ InstaWin/
 
 - `alter publication supabase_realtime add table giveaways, participations;`
 - Der Client abonniert `giveaways` mit Filter `group_id=eq.<id>` und die eigenen `participations` mit `user_id=eq.<me>`, damit der Status auch zwischen eigenen Geräten synchron bleibt.
+- Löschungen lassen sich in Realtime nicht filtern. Deshalb gibt es ein zweites, ungefiltertes Abo nur für `DELETE` auf `giveaways`; es liefert nur die ID, und RLS sorgt dafür, dass nur Löschungen aus eigenen Gruppen ankommen.
+- Nach einem Verbindungsabbruch und nach mehr als 60 s im Hintergrund lädt der Client die Liste neu, weil iOS Verbindungen im Hintergrund kappt und Realtime verpasste Ereignisse nicht nachliefert.
 - pg_cron `0 * * * *` ruft per `net.http_post` die Function `send-reminders` auf. URL und Service-Key liegen in Supabase Vault.
 
 ### Edge Function `extract`
@@ -230,8 +232,11 @@ InstaWin/
 - **Phase 1 fertig:** 4 Migrationen, Testdaten, 24 pgTAP-Tests, Login per Code, Gruppe gründen, Beitreten per Link oder Code, Profil, Mitgliederliste, Gruppe verlassen. Typen sind aus dem lokalen Schema generiert (`pnpm db:types`).
 - **Abweichung:** `members.user_id` verweist auf `profiles` statt direkt auf `auth.users`, damit die App Mitglieder samt Namen in einer Abfrage lädt.
 - **Vorgezogen:** `due_reminders()`, `reminders_sent` und der stündliche Cron-Job stehen schon in der Datenbank. Der Job tut nichts, bis in Phase 5 die Edge Function und die Vault-Secrets da sind.
+- **Deploy fertig:** Push auf `main` → Tests → `supabase db push` → `pnpm build` → `wrangler deploy` → Verbindungstest. Abweichung vom Konzept: Cloudflare **Worker mit statischen Assets** statt Pages-Projekt (`wrangler.jsonc`, SPA-Fallback). Der Verbindungstest (`scripts/verbindungen.mjs`) prüft Supabase, Auth-Einstellungen, Mailversand über Resend, Cloudflare und die ausgelieferte Website. Phase 0–1 laufen unter `https://instawin.finn-dilan.workers.dev`.
+- **Phase 2 fertig:** Stores für Gewinnspiele mit Realtime (`giveaways.svelte.ts`), Profil und eine gemeinsame Uhr; Liste „endet bald zuerst“ mit Status-Filter und „Nur, wo ich mitmachen darf“ (Filter bleibt pro Gerät gespeichert); Status-Schalter mit sofortiger Anzeige und Rücksprung bei Fehler; `/neu` mit Vorbefüllung aus `?url=`/`?text=` und Dublettenhinweis; `/g/[id]` mit Details, „Wer hat mitgemacht?“, Bearbeiten für alle, Löschen nur für den Ersteller; `/archiv` in 30er-Seiten; untere Navigation. Zeiten werden immer in deutscher Zeit eingegeben und angezeigt, unabhängig von der Zeitzone des Geräts.
+- **Tests Phase 2:** 43 Unit-Tests (u. a. Zeitumrechnung über die Zeitumstellung, Countdown-Texte, Sortierung und Filter, Formularprüfung), 36 pgTAP-Tests (neu: Upsert des eigenen Status, fremder Status unveränderbar, Gruppe beim Bearbeiten fest, gleicher Post in zwei Gruppen erlaubt, Löschen mit Kaskade, Realtime-Publication).
 
-**Von dir nötig (kann ich nicht übernehmen):** Supabase-Projekt in Frankfurt anlegen, SMTP-Konto, Claude-API-Key, Cloudflare-Pages-Projekt. Die Schritte stehen in der README.
+**Von dir nötig (kann ich nicht übernehmen):** Für Phase 3 den Claude-API-Key als Edge-Function-Secret in Supabase (README, Abschnitt „Deploy“).
 
 ---
 
@@ -245,6 +250,8 @@ InstaWin/
 - `supabase test db` (pgTAP): Nutzer A sieht Gruppe B nicht, `join_group` funktioniert, fremde `participations` sind nicht schreibbar, `due_reminders` liefert die richtigen Zeilen.
 
 **Ergebnis Phase 0–1 (2.12.2026):** `pnpm lint`, `pnpm check`, `pnpm test` (16 Unit-Tests), `pnpm check:functions` und `pnpm build` grün. Gegen ein frisch gestartetes lokales Supabase (`supabase db start`, wie in CI) laufen alle Migrationen durch und alle 24 pgTAP-Tests bestehen. Ein Playwright-Durchlauf gegen den Build hat Login per Code (aus Mailpit), Gruppenansicht, Profil speichern, Beitritt per Einladungslink, falschen Code, eigene Gruppe gründen und die Weiterleitung ohne Anmeldung geprüft.
+
+**Ergebnis Phase 2 (2.12.2026):** Lint, Typcheck, 43 Unit-Tests, Functions-Check, Build und 36 pgTAP-Tests grün. Playwright mit zwei Personen (Alice, Bob) und einem zweiten Gerät von Bob, Browser in New York: Sortierung und Ausblenden abgelaufener Einträge, Countdown, Status-Filter, „passt zu mir“ (Bob, 17, aus Österreich), Eintragen mit Vorbefüllung aus geteiltem Text und Pflichtfeldprüfung, Enddatum in deutscher Zeit, neuer Eintrag erscheint bei Bob ohne Neuladen, Dublettenhinweis, Status bleibt nach Neuladen und synchronisiert zwischen Bobs Geräten, „Wer hat mitgemacht?“, Bearbeiten durch Bob erscheint live bei Alice, Löschen nur durch die Erstellerin (Bobs offene Detailseite zeigt „gelöscht“), Archiv sortiert und Archiv-Detail, Einstellungen, unbekannte ID, keine Fehler auf der Seite (24 von 24 Prüfungen).
 
 **Ende zu Ende (ab Phase 2–5, lokal mit `supabase start`)**
 
