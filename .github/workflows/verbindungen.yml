@@ -1,6 +1,6 @@
 name: Verbindungstest
 
-# Prüft Supabase, Mailversand (Resend), Cloudflare Pages und die Website.
+# Prüft Supabase, Mailversand (Resend), Cloudflare (Worker) und die Website.
 # Von Hand starten: Actions → Verbindungstest → Run workflow.
 on:
   workflow_dispatch:
@@ -14,11 +14,11 @@ on:
     paths:
       - scripts/verbindungen.mjs
       - .github/workflows/verbindungen.yml
+      - wrangler.jsonc
 
 permissions:
   contents: read
   checks: read
-  statuses: read
 
 concurrency:
   group: verbindungstest
@@ -36,9 +36,6 @@ jobs:
       PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PUBLIC_SUPABASE_PUBLISHABLE_KEY || secrets.PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || secrets.CLOUDFLARE_ACCOUNT_ID }}
-      CLOUDFLARE_PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || secrets.CLOUDFLARE_PAGES_PROJECT }}
-      # Gewünschter Produktions-Branch in Cloudflare; das Skript stellt ihn bei Abweichung um.
-      CF_PRODUCTION_BRANCH: main
       GITHUB_TOKEN: ${{ github.token }}
       MAILTEST: ${{ github.event_name == 'push' || inputs.mailtest }}
     steps:

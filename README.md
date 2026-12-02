@@ -83,13 +83,19 @@ Importe innerhalb der App laufen über Subpath-Imports mit Dateiendung, z. B. `#
 **Was auf `main` landet, geht live.** Entwickelt wird auf eigenen Branches, gemergt per Pull Request.
 
 ```
-Push/Merge auf main
- ├─ Cloudflare Pages baut das Frontend selbst (Git-Verbindung, Produktions-Branch main)
- └─ GitHub Actions „CI“: App- und Datenbank-Tests
-        └─ Job „Deploy: Supabase“: Migrationen einspielen, danach Datenbank, Cloudflare und Website prüfen
+Push/Merge auf main → GitHub Actions „CI“
+ ├─ App: Lint, Typen, Unit-Tests, Build
+ ├─ Datenbank: Migrationen und RLS-Tests auf frischem Postgres
+ └─ Deploy (nur wenn beides grün ist)
+      1. supabase db push        Migrationen in die Produktion
+      2. pnpm build              mit den Variablen aus GitHub
+      3. wrangler deploy         Cloudflare Worker „instawin“ (nur statische Dateien, wrangler.jsonc)
+      4. Verbindungstest         Datenbank, Cloudflare und Website prüfen
 ```
 
-Weil Cloudflare und GitHub Actions parallel laufen, kann das Frontend kurz vor den Migrationen live sein. Migrationen werden deshalb so geschrieben, dass zuerst nur erweitert wird (neue Spalten und Tabellen vor dem Code, der sie nutzt; Löschen erst in einem späteren Deploy).
+Das Frontend ist ein Cloudflare Worker ohne eigenen Code: Er liefert den Ordner `build/` aus und beantwortet unbekannte Pfade wie `/login` mit `index.html` (`not_found_handling: single-page-application`). Cloudflare baut nicht selbst aus Git; das macht nur GitHub Actions, damit nichts ungetestet live geht und die Datenbank immer zuerst aktualisiert wird.
+
+Migrationen werden trotzdem so geschrieben, dass zuerst nur erweitert wird (neue Spalten und Tabellen vor dem Code, der sie nutzt; Löschen erst in einem späteren Deploy). Geöffnete Apps laufen ja noch mit dem alten Code weiter.
 
 ### Verbindungstest
 
@@ -97,9 +103,9 @@ Der Workflow **Verbindungstest** (Actions → Verbindungstest → Run workflow) 
 
 - GitHub: alle Secrets und Variablen gesetzt und plausibel
 - Supabase: Access Token, Projektstatus, Region, DB-Passwort, Migrationen, Tabellen mit RLS, Realtime, Cron-Job
-- Auth: E-Mail-Login, Code-Länge 6, Site URL, Redirect URLs, SMTP (Resend), Absender-Domain, Mail-Vorlagen mit `{{ .Token }}`, Mail-Limit
+- Auth: E-Mail-Login, Code-Länge 6, SMTP (Resend), Absender, Mail-Vorlagen mit `{{ .Token }}`, Mail-Limit, Site URL und Redirect URL passend zur App
 - Mail: Testmail über Supabase und Resend an `delivered@resend.dev` (der Testnutzer wird danach gelöscht)
-- Cloudflare (nur mit API-Token): Git-Verbindung, Produktions-Branch, Build-Einstellungen, Variablen, letzter Deploy
+- Cloudflare: API-Token, Workers-Rechte, Worker vorhanden, keine zusätzlichen Git-Builds
 - Website: Startseite, Unterseiten (SPA-Fallback), richtige Supabase-Adresse im ausgelieferten Code
 
 Das Skript dahinter ist `scripts/verbindungen.mjs`. Es gibt keine Geheimnisse aus. Nur die Website lässt sich auch lokal prüfen:
@@ -110,19 +116,18 @@ PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 node scripts/verbindungen.mjs --nur-w
 
 ### Secrets und Variablen in GitHub
 
-| Name                              | Art                | Inhalt                                                          |
-| --------------------------------- | ------------------ | --------------------------------------------------------------- |
-| `SUPABASE_ACCESS_TOKEN`           | Secret             | Persönlicher Supabase-Token (`sbp_…`)                           |
-| `SUPABASE_DB_PASSWORD`            | Secret             | Datenbank-Passwort des Projekts                                 |
-| `SUPABASE_PROJECT_REF`            | Variable           | Projekt-ID (20 Kleinbuchstaben)                                 |
-| `PUBLIC_SUPABASE_URL`             | Variable           | `https://<projekt-id>.supabase.co`                              |
-| `PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Variable           | Publishable Key (`sb_publishable_…`)                            |
-| `CLOUDFLARE_API_TOKEN`            | Secret, optional   | Token mit „Cloudflare Pages: Edit“, nur für den Verbindungstest |
-| `CLOUDFLARE_ACCOUNT_ID`           | Variable, optional | Cloudflare-Konto-ID                                             |
-| `CLOUDFLARE_PAGES_PROJECT`        | Variable, optional | Name des Pages-Projekts                                         |
+| Name                              | Art      | Inhalt                                                                   |
+| --------------------------------- | -------- | ------------------------------------------------------------------------ |
+| `SUPABASE_ACCESS_TOKEN`           | Secret   | Persönlicher Supabase-Token (`sbp_…`)                                    |
+| `SUPABASE_DB_PASSWORD`            | Secret   | Datenbank-Passwort des Projekts                                          |
+| `SUPABASE_PROJECT_REF`            | Variable | Projekt-ID (20 Kleinbuchstaben)                                          |
+| `PUBLIC_SUPABASE_URL`             | Variable | `https://<projekt-id>.supabase.co`                                       |
+| `PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Variable | Publishable Key (`sb_publishable_…`)                                     |
+| `CLOUDFLARE_API_TOKEN`            | Secret   | Cloudflare-Token mit der Berechtigung „Account · Workers Scripts · Edit“ |
+| `CLOUDFLARE_ACCOUNT_ID`           | Variable | Cloudflare-Konto-ID                                                      |
 
 ### Einstellungen außerhalb des Repos
 
-- **Supabase:** Region Frankfurt; Authentication → Emails → SMTP mit Resend (`smtp.resend.com`, Port 465, Benutzer `resend`, Absender auf einer in Resend verifizierten Domain); Vorlagen „Magic Link“ und „Confirm signup“ mit dem Inhalt von `supabase/templates/login-code.html`; Email OTP Length 6; Site URL und Redirect URL (`https://<projekt>.pages.dev/**`).
-- **Cloudflare Pages:** mit dem Repo verbunden, Produktions-Branch `main`, Build-Befehl `pnpm build`, Ausgabeordner `build`, Variablen `NODE_VERSION=22`, `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+- **Supabase:** Region Frankfurt; Authentication → Emails → SMTP mit Resend (`smtp.resend.com`, Port 465, Benutzer `resend`, Absender auf einer in Resend verifizierten Domain); Vorlagen „Magic Link“ und „Confirm signup“ mit dem Inhalt von `supabase/templates/login-code.html`; Email OTP Length 6; Authentication → URL Configuration: Site URL = Adresse der App, Redirect URL = Adresse der App mit `/**`.
+- **Cloudflare:** Worker `instawin` ohne Git-Verbindung (Settings → Build). Die Adresse ist `https://instawin.<konto-subdomain>.workers.dev`.
 - **Ab Phase 3 und 5:** `ANTHROPIC_API_KEY` als Edge-Function-Secret in Supabase, VAPID-Schlüssel und Vault-Secrets (`project_url`, `reminders_key`). Details im Bauplan.

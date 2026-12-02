@@ -7,14 +7,14 @@
 // Optionen:
 //   --mailtest          Testmail über Supabase und Resend an delivered@resend.dev senden.
 //                       Der dabei angelegte Testnutzer wird danach wieder gelöscht.
-//   --nach-deploy       Nach einem Deploy: ausstehende Migrationen sind ein Fehler, und das
-//                       Skript wartet auf den Cloudflare-Deploy dieses Commits.
+//   --nach-deploy       Nach einem Deploy: ausstehende Migrationen und eine nicht
+//                       erreichbare Website sind Fehler statt Hinweise.
 //   --nur-website URL   Nur die Website prüfen (geht auch lokal, z. B. gegen `pnpm preview`).
 //
 // Umgebungsvariablen: siehe README, Abschnitt „Deploy“.
 
 import { execFile } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -31,12 +31,23 @@ const SUPABASE_URL = (env.PUBLIC_SUPABASE_URL ?? '').trim().replace(/\/+$/, '');
 const PUBLISHABLE_KEY = (env.PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? '').trim();
 const CF_TOKEN = (env.CLOUDFLARE_API_TOKEN ?? '').trim();
 const CF_ACCOUNT = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
-const CF_PROJECT = (env.CLOUDFLARE_PAGES_PROJECT ?? '').trim();
-const CF_PRODUCTION_BRANCH = (env.CF_PRODUCTION_BRANCH ?? '').trim();
+const WORKER_NAME = readWorkerName();
 const REPO = env.GITHUB_REPOSITORY ?? '';
 const SHA = env.GITHUB_SHA ?? '';
 const TESTMAIL = 'delivered@resend.dev';
 const SUPABASE_BIN = fileURLToPath(new URL('../node_modules/.bin/supabase', import.meta.url));
+
+/** Name des Workers aus wrangler.jsonc (nur ganze Kommentarzeilen werden entfernt). */
+function readWorkerName() {
+	try {
+		const text = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
+		/** @type {{ name?: string }} */
+		const config = JSON.parse(text.replace(/^\s*\/\/.*$/gm, ''));
+		return config.name ?? 'instawin';
+	} catch {
+		return 'instawin';
+	}
+}
 
 const EXPECTED_TABLES = [
 	'extraction_log',
@@ -223,9 +234,6 @@ function parseMaybeJson(value) {
 	}
 }
 
-/** @param {number} ms */
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
  * Führt eine Prüfung aus und fängt unerwartete Fehler (z. B. Netzwerk) ab.
  * @template T
@@ -252,7 +260,9 @@ function checkConfig() {
 		SUPABASE_DB_PASSWORD: 'Secret',
 		SUPABASE_PROJECT_REF: 'Variable',
 		PUBLIC_SUPABASE_URL: 'Variable',
-		PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'Variable'
+		PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'Variable',
+		CLOUDFLARE_API_TOKEN: 'Secret',
+		CLOUDFLARE_ACCOUNT_ID: 'Variable'
 	};
 	const missing = Object.keys(required).filter((name) => !(env[name] ?? '').trim());
 	if (missing.length > 0) {
@@ -264,7 +274,7 @@ function checkConfig() {
 		);
 		return false;
 	}
-	report('GitHub', 'Pflichtwerte', 'ok', 'alle 5 gesetzt');
+	report('GitHub', 'Pflichtwerte', 'ok', `alle ${Object.keys(required).length} gesetzt`);
 
 	let ok = true;
 	if (!/^[a-z]{20}$/.test(REF)) {
@@ -299,27 +309,6 @@ function checkConfig() {
 		ok = false;
 	}
 
-	const cfSet = [CF_TOKEN, CF_ACCOUNT, CF_PROJECT].filter(Boolean).length;
-	if (cfSet === 3)
-		report('GitHub', 'Cloudflare-Werte', 'info', 'gesetzt: Cloudflare wird über die API geprüft');
-	else if (cfSet === 0)
-		report(
-			'GitHub',
-			'Cloudflare-Werte',
-			'info',
-			'nicht gesetzt: Cloudflare wird über die GitHub-Checks geprüft'
-		);
-	else {
-		const names = {
-			CLOUDFLARE_API_TOKEN: CF_TOKEN,
-			CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
-			CLOUDFLARE_PAGES_PROJECT: CF_PROJECT
-		};
-		const absent = Object.entries(names)
-			.filter(([, value]) => !value)
-			.map(([name]) => name);
-		report('GitHub', 'Cloudflare-Werte', 'warn', `unvollständig, fehlt: ${absent.join(', ')}`);
-	}
 	return ok;
 }
 
@@ -357,7 +346,7 @@ async function checkSupabaseProject() {
 	return true;
 }
 
-/** @returns {Promise<string | null>} Site URL aus der Auth-Konfiguration */
+/** @returns {Promise<{ site: string, allowList: string[] } | null>} URLs aus der Auth-Konfiguration */
 async function checkAuthConfig() {
 	const res = await supabaseApi(`/projects/${REF}/config/auth`);
 	if (!res.ok || !res.json) {
@@ -390,22 +379,12 @@ async function checkAuthConfig() {
 
 	const site = String(c.site_url ?? '').replace(/\/+$/, '');
 	if (/^https:\/\//.test(site)) report(bereich, 'Site URL', 'ok', site);
-	else report(bereich, 'Site URL', 'fail', `ist „${site}“, erwartet https://<projekt>.pages.dev`);
+	else report(bereich, 'Site URL', 'fail', `ist „${site}“, erwartet die https-Adresse der App`);
 
 	const allowList = String(c.uri_allow_list ?? '')
 		.split(',')
 		.map((entry) => entry.trim())
 		.filter(Boolean);
-	const wanted = `${site}/**`;
-	if (allowList.includes(wanted)) report(bereich, 'Redirect URLs', 'ok', `enthält ${wanted}`);
-	else
-		report(
-			bereich,
-			'Redirect URLs',
-			'warn',
-			`${wanted} fehlt (nur für den Link in der Mail nötig)`
-		);
-
 	const host = String(c.smtp_host ?? '');
 	if (!host)
 		report(
@@ -441,7 +420,8 @@ async function checkAuthConfig() {
 			bereich,
 			'Absender',
 			'ok',
-			`Domain ${senderDomain}${c.smtp_sender_name ? `, Name „${String(c.smtp_sender_name)}“` : ''}`
+			// Die Domain selbst nicht ausgeben: Die Logs des öffentlichen Repos kann jeder lesen.
+			`eigene Domain${c.smtp_sender_name ? `, Name „${String(c.smtp_sender_name)}“` : ''}`
 		);
 
 	const subjects = [c.mailer_subjects_magic_link, c.mailer_subjects_confirmation];
@@ -478,7 +458,33 @@ async function checkAuthConfig() {
 			`${Number.isFinite(rate) ? rate : '?'} Mails pro Stunde: unter Authentication → Rate Limits erhöhen`
 		);
 
-	return site || null;
+	return { site, allowList };
+}
+
+/**
+ * Passen Site URL und Redirect URLs in Supabase zur Adresse, unter der die App läuft?
+ * Sonst führt der Link in der Login-Mail auf eine fremde Seite.
+ * @param {string} appUrl
+ * @param {{ site: string, allowList: string[] }} auth
+ */
+function checkAuthUrls(appUrl, auth) {
+	if (auth.site === appUrl) report('Auth', 'Site URL = App', 'ok', appUrl);
+	else
+		report(
+			'Auth',
+			'Site URL = App',
+			'fail',
+			`Supabase: ${auth.site || 'leer'}, App: ${appUrl} – Authentication → URL Configuration → Site URL ändern`
+		);
+	const wanted = `${appUrl}/**`;
+	if (auth.allowList.includes(wanted)) report('Auth', 'Redirect URLs', 'ok', `enthält ${wanted}`);
+	else
+		report(
+			'Auth',
+			'Redirect URLs',
+			'warn',
+			`${wanted} fehlt – Authentication → URL Configuration → Redirect URLs`
+		);
 }
 
 async function checkPublishableKey() {
@@ -622,9 +628,7 @@ async function checkMail() {
 		);
 }
 
-/**
- * @returns {Promise<{ url: string | null } | null>}
- */
+/** @returns {Promise<string | null>} Adresse der App auf workers.dev */
 async function checkCloudflare() {
 	let verify = await cloudflareApi('/user/tokens/verify');
 	if (!(verify.ok && verify.json?.result?.status === 'active'))
@@ -636,258 +640,62 @@ async function checkCloudflare() {
 		return null;
 	}
 
-	const path = `/accounts/${CF_ACCOUNT}/pages/projects/${encodeURIComponent(CF_PROJECT)}`;
-	let res = await cloudflareApi(path);
-	if (!res.ok || !res.json?.success) {
+	const sub = await cloudflareApi(`/accounts/${CF_ACCOUNT}/workers/subdomain`);
+	const subdomain = sub.json?.result?.subdomain;
+	if (!sub.ok || !subdomain) {
 		report(
 			'Cloudflare',
-			'Pages-Projekt',
+			'Workers-Rechte',
 			'fail',
-			`${cloudflareError(res.json)} – CLOUDFLARE_PAGES_PROJECT und CLOUDFLARE_ACCOUNT_ID prüfen`
+			sub.status === 401 || sub.status === 403
+				? 'Token darf keine Workers verwalten: Berechtigung „Account · Workers Scripts · Edit“ ergänzen'
+				: `${cloudflareError(sub.json)} (CLOUDFLARE_ACCOUNT_ID prüfen)`
 		);
 		return null;
 	}
-	/** @type {any} */
-	let project = res.json.result;
-	report('Cloudflare', 'Pages-Projekt', 'ok', `${project.name} (${project.subdomain})`);
+	report('Cloudflare', 'Workers-Rechte', 'ok', 'Token darf Workers verwalten');
 
-	const source = project.source;
-	if (source?.type === 'github') {
-		const repo = `${source.config?.owner}/${source.config?.repo_name}`;
-		if (!REPO || repo.toLowerCase() === REPO.toLowerCase())
-			report('Cloudflare', 'Git-Verbindung', 'ok', repo);
-		else report('Cloudflare', 'Git-Verbindung', 'fail', `verbunden mit ${repo} statt ${REPO}`);
-	} else {
-		report('Cloudflare', 'Git-Verbindung', 'warn', 'kein Git-Repo verbunden (Direct Upload)');
-	}
-
-	if (CF_PRODUCTION_BRANCH && project.production_branch !== CF_PRODUCTION_BRANCH) {
-		const before = project.production_branch;
-		const patch = await cloudflareApi(path, {
-			method: 'PATCH',
-			body: { production_branch: CF_PRODUCTION_BRANCH }
-		});
-		res = await cloudflareApi(path);
-		project = res.json?.result ?? project;
-		if (patch.ok && project.production_branch === CF_PRODUCTION_BRANCH)
-			report(
-				'Cloudflare',
-				'Produktions-Branch',
-				'ok',
-				`von ${before} auf ${CF_PRODUCTION_BRANCH} umgestellt`
-			);
-		else
-			report(
-				'Cloudflare',
-				'Produktions-Branch',
-				'fail',
-				`ist ${project.production_branch}, Umstellen fehlgeschlagen: ${cloudflareError(patch.json)}`
-			);
-	} else {
-		report('Cloudflare', 'Produktions-Branch', 'ok', String(project.production_branch));
-	}
-
-	const build = project.build_config ?? {};
-	const command = String(build.build_command ?? '');
-	if (/pnpm\s+(run\s+)?build/.test(command)) report('Cloudflare', 'Build-Befehl', 'ok', command);
-	else report('Cloudflare', 'Build-Befehl', 'fail', `ist „${command}“, erwartet „pnpm build“`);
-	const dir = String(build.destination_dir ?? '').replace(/^\/+|\/+$/g, '');
-	if (dir === 'build') report('Cloudflare', 'Ausgabeordner', 'ok', 'build');
-	else report('Cloudflare', 'Ausgabeordner', 'fail', `ist „${dir}“, erwartet „build“`);
-	const root = String(build.root_dir ?? '').replace(/^\/+|\/+$/g, '');
-	if (root) report('Cloudflare', 'Stammverzeichnis', 'warn', `„${root}“, erwartet leer`);
-
-	/** @param {'production' | 'preview'} name */
-	const varsOf = (name) => {
-		/** @type {Record<string, { type?: string, value?: string } | null>} */
-		const vars = project.deployment_configs?.[name]?.env_vars ?? {};
-		return vars;
-	};
-	const production = varsOf('production');
-	const missingProd = ['PUBLIC_SUPABASE_URL', 'PUBLIC_SUPABASE_PUBLISHABLE_KEY'].filter(
-		(n) => !production[n]
-	);
-	if (missingProd.length > 0)
-		report('Cloudflare', 'Variablen (Production)', 'fail', `fehlt: ${missingProd.join(', ')}`);
-	else {
-		const mismatched = [
-			['PUBLIC_SUPABASE_URL', SUPABASE_URL],
-			['PUBLIC_SUPABASE_PUBLISHABLE_KEY', PUBLISHABLE_KEY]
-		]
-			.filter(([name, expected]) => {
-				const v = production[name];
-				return (
-					v?.type === 'plain_text' &&
-					String(v.value ?? '')
-						.trim()
-						.replace(/\/+$/, '') !== expected
-				);
-			})
-			.map(([name]) => name);
-		if (mismatched.length > 0)
-			report(
-				'Cloudflare',
-				'Variablen (Production)',
-				'fail',
-				`weichen von GitHub ab: ${mismatched.join(', ')}`
-			);
-		else
-			report(
-				'Cloudflare',
-				'Variablen (Production)',
-				'ok',
-				'PUBLIC_SUPABASE_URL, PUBLIC_SUPABASE_PUBLISHABLE_KEY'
-			);
-	}
-
-	const node = production.NODE_VERSION;
-	const nodeValue = node?.type === 'plain_text' ? String(node.value ?? '') : '';
-	if (!node)
-		report('Cloudflare', 'NODE_VERSION', 'warn', 'nicht gesetzt (Standard des Build-Images)');
-	else if (nodeValue && Number.parseInt(nodeValue, 10) < 22)
-		report('Cloudflare', 'NODE_VERSION', 'fail', `${nodeValue}, nötig ist mindestens 22`);
-	else report('Cloudflare', 'NODE_VERSION', 'ok', nodeValue || 'gesetzt');
-
-	const previewSetting = String(source?.config?.preview_deployment_setting ?? 'all');
-	const preview = varsOf('preview');
-	const missingPreview = ['PUBLIC_SUPABASE_URL', 'PUBLIC_SUPABASE_PUBLISHABLE_KEY'].filter(
-		(n) => !preview[n]
-	);
-	if (previewSetting === 'none') report('Cloudflare', 'Preview-Builds', 'info', 'aus');
-	else if (missingPreview.length > 0)
-		report(
-			'Cloudflare',
-			'Preview-Builds',
-			'warn',
-			`an (${previewSetting}), aber ${missingPreview.join(', ')} fehlt bei Preview: Preview-Builds schlagen fehl`
-		);
+	const scripts = await cloudflareApi(`/accounts/${CF_ACCOUNT}/workers/scripts`);
+	/** @type {Array<{ id: string }>} */
+	const list = scripts.json?.result ?? [];
+	if (list.some((script) => script.id === WORKER_NAME))
+		report('Cloudflare', 'Worker', 'ok', `${WORKER_NAME} vorhanden`);
 	else
 		report(
 			'Cloudflare',
-			'Preview-Builds',
-			'info',
-			`an (${previewSetting}), nutzen die Produktions-Datenbank`
+			'Worker',
+			NACH_DEPLOY ? 'fail' : 'info',
+			`${WORKER_NAME} gibt es noch nicht, der erste Deploy legt ihn an`
 		);
-
-	const latest = project.latest_deployment;
-	if (latest) {
-		const stage = latest.latest_stage ?? {};
-		const meta = latest.deployment_trigger?.metadata ?? {};
-		const text = `${latest.environment} · ${meta.branch ?? '?'} · ${String(meta.commit_hash ?? '').slice(0, 7)} · ${stage.name}: ${stage.status}`;
-		if (stage.status === 'failure') {
-			report(
-				'Cloudflare',
-				'Letzter Deploy',
-				latest.environment === 'production' ? 'fail' : 'warn',
-				text
-			);
-			await printBuildLog(latest.id);
-		} else report('Cloudflare', 'Letzter Deploy', stage.status === 'success' ? 'ok' : 'info', text);
-	} else {
-		report('Cloudflare', 'Letzter Deploy', 'info', 'noch keiner');
-	}
-
-	/** @type {string[]} */
-	const domains = Array.isArray(project.domains) ? project.domains : [];
-	const custom = domains.find((d) => !d.endsWith('.pages.dev'));
-	return { url: `https://${custom ?? project.subdomain}` };
+	return `https://${WORKER_NAME}.${subdomain}.workers.dev`;
 }
 
-/** @param {string} deploymentId */
-async function printBuildLog(deploymentId) {
-	const res = await cloudflareApi(
-		`/accounts/${CF_ACCOUNT}/pages/projects/${encodeURIComponent(CF_PROJECT)}/deployments/${deploymentId}/history/logs`
-	);
-	/** @type {Array<{ line: string }>} */
-	const data = res.json?.result?.data ?? [];
-	if (data.length === 0) return;
-	console.log('\n--- Cloudflare-Build-Log (letzte 40 Zeilen) ---');
-	for (const entry of data.slice(-40)) console.log(sanitize(entry.line));
-	console.log('--- Ende Build-Log ---\n');
-}
-
-/** Wartet auf den Cloudflare-Produktions-Deploy des aktuellen Commits. */
-async function waitForCloudflareDeploy() {
-	const deadline = Date.now() + 6 * 60_000;
-	const short = SHA.slice(0, 7);
-
-	if (CF_TOKEN && CF_ACCOUNT && CF_PROJECT) {
-		const path = `/accounts/${CF_ACCOUNT}/pages/projects/${encodeURIComponent(CF_PROJECT)}/deployments?env=production`;
-		while (Date.now() < deadline) {
-			const res = await cloudflareApi(path);
-			/** @type {any[]} */
-			const list = res.json?.result ?? [];
-			const deployment = list.find((d) => d.deployment_trigger?.metadata?.commit_hash === SHA);
-			const status = deployment?.latest_stage?.status;
-			if (deployment && deployment.latest_stage?.name === 'deploy' && status === 'success') {
-				report('Cloudflare', 'Deploy dieses Commits', 'ok', `${short} ist live`);
-				return true;
+/** Baut Cloudflare zusätzlich selbst aus Git (Workers Builds)? Das soll nur GitHub Actions tun. */
+async function checkGitBuilds() {
+	if (!REPO || !SHA || !env.GITHUB_TOKEN) return;
+	const res = await http(
+		`https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100`,
+		{
+			headers: {
+				authorization: `Bearer ${env.GITHUB_TOKEN}`,
+				accept: 'application/vnd.github+json'
 			}
-			if (deployment && status === 'failure') {
-				report(
-					'Cloudflare',
-					'Deploy dieses Commits',
-					'fail',
-					`${short}: ${deployment.latest_stage?.name} fehlgeschlagen`
-				);
-				await printBuildLog(deployment.id);
-				return false;
-			}
-			await sleep(15_000);
 		}
-		report('Cloudflare', 'Deploy dieses Commits', 'fail', `${short}: nach 6 Minuten nicht fertig`);
-		return false;
-	}
-
-	// Ohne Cloudflare-Token: Status über die Checks, die Cloudflare an GitHub meldet.
-	const headers = {
-		authorization: `Bearer ${env.GITHUB_TOKEN ?? ''}`,
-		accept: 'application/vnd.github+json'
-	};
-	while (Date.now() < deadline) {
-		const runs = await http(
-			`https://api.github.com/repos/${REPO}/commits/${SHA}/check-runs?per_page=100`,
-			{ headers }
-		);
-		const statuses = await http(
-			`https://api.github.com/repos/${REPO}/commits/${SHA}/statuses?per_page=100`,
-			{ headers }
-		);
-		/** @type {any[]} */
-		const checkRuns = runs.json?.check_runs ?? [];
-		/** @type {any[]} */
-		const commitStatuses = Array.isArray(statuses.json) ? statuses.json : [];
-		const run = checkRuns.find((r) => /cloudflare/i.test(`${r.name} ${r.app?.slug ?? ''}`));
-		const status = commitStatuses.find((s) => /cloudflare/i.test(String(s.context)));
-		if (run?.status === 'completed') {
-			const ok = run.conclusion === 'success';
-			report(
-				'Cloudflare',
-				'Deploy dieses Commits',
-				ok ? 'ok' : 'fail',
-				`${short}: ${run.conclusion}`
-			);
-			return ok;
-		}
-		if (status && status.state !== 'pending') {
-			const ok = status.state === 'success';
-			report(
-				'Cloudflare',
-				'Deploy dieses Commits',
-				ok ? 'ok' : 'fail',
-				`${short}: ${status.state}`
-			);
-			return ok;
-		}
-		await sleep(15_000);
-	}
-	report(
-		'Cloudflare',
-		'Deploy dieses Commits',
-		'warn',
-		`kein Cloudflare-Check für ${short} gefunden: Ist in Cloudflare main als Produktions-Branch eingetragen?`
 	);
-	return false;
+	/** @type {Array<{ name: string, app?: { slug?: string } }>} */
+	const runs = res.json?.check_runs ?? [];
+	const cloudflareRuns = runs.filter((run) =>
+		/cloudflare/i.test(`${run.app?.slug ?? ''} ${run.name}`)
+	);
+	if (cloudflareRuns.length === 0)
+		report('Cloudflare', 'Git-Builds', 'ok', 'aus: Deploy nur über GitHub Actions');
+	else
+		report(
+			'Cloudflare',
+			'Git-Builds',
+			'warn',
+			`Cloudflare baut zusätzlich selbst („${cloudflareRuns[0].name}“): Worker → Settings → Build → Git-Verbindung trennen`
+		);
 }
 
 /**
@@ -967,26 +775,19 @@ async function main() {
 	if (!checkConfig()) return;
 
 	const projectOk = await guarded('Supabase', checkSupabaseProject);
-	const siteUrl = projectOk ? await guarded('Auth', checkAuthConfig) : null;
+	const authUrls = projectOk ? await guarded('Auth', checkAuthConfig) : null;
 	await guarded('Supabase', checkPublishableKey);
 	const pending = await guarded('Datenbank', checkMigrations);
 	if (pending === 0) await guarded('Datenbank', checkDatabaseState);
 	if (MAILTEST) await guarded('Mail', checkMail);
 
-	const cloudflare =
-		CF_TOKEN && CF_ACCOUNT && CF_PROJECT ? await guarded('Cloudflare', checkCloudflare) : null;
-	if (NACH_DEPLOY) await guarded('Cloudflare', waitForCloudflareDeploy);
+	const appUrl = await guarded('Cloudflare', checkCloudflare);
+	await guarded('Cloudflare', checkGitBuilds);
+	if (appUrl && authUrls) checkAuthUrls(appUrl, authUrls);
 
-	const site = cloudflare?.url ?? siteUrl;
-	if (cloudflare?.url && siteUrl && new URL(cloudflare.url).host !== new URL(siteUrl).host)
-		report(
-			'Auth',
-			'Site URL',
-			'warn',
-			`Supabase nennt ${siteUrl}, Cloudflare liefert unter ${cloudflare.url} aus`
-		);
+	const site = appUrl ?? authUrls?.site ?? null;
 	if (site) await guarded('Website', () => checkWebsite(site, NACH_DEPLOY));
-	else report('Website', 'Adresse', 'warn', 'unbekannt: Site URL in Supabase setzen');
+	else report('Website', 'Adresse', 'warn', 'unbekannt');
 }
 
 await main().catch((err) =>

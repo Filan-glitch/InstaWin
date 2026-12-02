@@ -1,0 +1,13 @@
+// Cloudflare Worker, der nur die statische App ausliefert (kein eigener Server-Code).
+// Deploy aus GitHub Actions: Job „Deploy“ in .github/workflows/ci.yml.
+{
+	"name": "instawin",
+	"compatibility_date": "2026-11-01",
+	"workers_dev": true,
+	"preview_urls": false,
+	"assets": {
+		"directory": "./build",
+		// Unbekannte Pfade wie /login oder /g/123 liefern index.html; die App routet selbst.
+		"not_found_handling": "single-page-application"
+	}
+}
