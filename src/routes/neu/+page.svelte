@@ -157,7 +157,7 @@
 		<p class="alert-info">Tritt zuerst einer Gruppe bei oder gründe eine.</p>
 	{:else}
 		<p class="text-sm text-stone-600 dark:text-stone-400">
-			Für „{groups.current.name}“. Felder, die du nicht kennst, kannst du leer lassen.
+			Für „{groups.current.name}“. Pflicht sind nur der Link und was es zu gewinnen gibt.
 		</p>
 
 		<div class="card">

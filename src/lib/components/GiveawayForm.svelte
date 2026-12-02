@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { tick, type Snippet } from 'svelte';
 	import {
 		AUFGABEN,
 		AUFGABEN_LABEL,
@@ -42,9 +42,36 @@
 		if (markiert[feld]) markiert = { ...markiert, [feld]: false };
 	}
 
-	function submit(event: SubmitEvent) {
+	/** Namen der Felder für den Hinweis am Speichern-Knopf. */
+	const FELD_NAME: Record<keyof FormWerte, string> = {
+		url: 'Link zum Post',
+		gewinn: 'Was gibt es zu gewinnen?',
+		veranstalter: 'Veranstalter',
+		ende: 'Endet am',
+		endeUnsicher: 'Enddatum ist unsicher',
+		regionen: 'Wer darf mitmachen?',
+		minAlter: 'Mindestalter',
+		aufgaben: 'Aufgaben',
+		teilnahmebedingungen: 'Teilnahmebedingungen',
+		warnungen: 'Hinweise und Warnungen'
+	};
+
+	const fehlerFelder = $derived(
+		(Object.keys(FELD_NAME) as Array<keyof FormWerte>).filter((feld) => fehler[feld])
+	);
+
+	let formular: HTMLFormElement | undefined = $state();
+
+	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		onsubmit();
+		// Fehler stehen oft weit oben, der Knopf ist unten: zum ersten fehlerhaften Feld springen.
+		await tick();
+		const erstes = formular?.querySelector<HTMLElement>('[aria-invalid="true"]');
+		if (erstes) {
+			erstes.focus({ preventScroll: true });
+			erstes.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		}
 	}
 </script>
 
@@ -52,9 +79,15 @@
 	{#if markiert[feld]}<span class="pruefen-hinweis">bitte prüfen</span>{/if}
 {/snippet}
 
-<form class="flex flex-col gap-5" onsubmit={submit} novalidate>
+{#snippet pflicht()}<span class="pflicht" aria-hidden="true">*</span>{/snippet}
+
+<form class="flex flex-col gap-5" onsubmit={submit} novalidate bind:this={formular}>
+	<p class="-mb-2 text-xs text-stone-500 dark:text-stone-400">
+		{@render pflicht()} Pflichtfeld, alles andere kannst du leer lassen.
+	</p>
+
 	<div>
-		<label class="label" for="url">Link zum Post</label>
+		<label class="label" for="url">Link zum Post {@render pflicht()}</label>
 		<input
 			id="url"
 			class="input"
@@ -62,6 +95,7 @@
 			inputmode="url"
 			autocomplete="off"
 			placeholder="https://www.instagram.com/p/…"
+			aria-required="true"
 			aria-invalid={!!fehler.url}
 			aria-describedby={fehler.url ? 'url-fehler' : undefined}
 			bind:value={werte.url}
@@ -71,16 +105,21 @@
 	</div>
 
 	<div class:pruefen={markiert.gewinn} oninput={() => geprueft('gewinn')}>
-		<label class="label" for="gewinn">Was gibt es zu gewinnen? {@render pruefen('gewinn')}</label>
+		<label class="label" for="gewinn">
+			Was gibt es zu gewinnen? {@render pflicht()}
+			{@render pruefen('gewinn')}
+		</label>
 		<input
 			id="gewinn"
 			class="input"
 			maxlength="300"
 			placeholder="z. B. Adventskalender mit Pflegeprodukten"
+			aria-required="true"
 			aria-invalid={!!fehler.gewinn}
+			aria-describedby={fehler.gewinn ? 'gewinn-fehler' : undefined}
 			bind:value={werte.gewinn}
 		/>
-		{#if fehler.gewinn}<p class="field-error">{fehler.gewinn}</p>{/if}
+		{#if fehler.gewinn}<p id="gewinn-fehler" class="field-error">{fehler.gewinn}</p>{/if}
 	</div>
 
 	<div class:pruefen={markiert.veranstalter} oninput={() => geprueft('veranstalter')}>
@@ -90,6 +129,7 @@
 			class="input"
 			maxlength="100"
 			placeholder="z. B. @marke"
+			aria-invalid={!!fehler.veranstalter}
 			bind:value={werte.veranstalter}
 		/>
 		{#if fehler.veranstalter}<p class="field-error">{fehler.veranstalter}</p>{/if}
@@ -196,11 +236,19 @@
 			class="input"
 			rows="2"
 			placeholder="z. B. Kauf nötig"
+			aria-invalid={!!fehler.warnungen}
 			bind:value={werte.warnungen}></textarea>
 		{#if fehler.warnungen}<p class="field-error">{fehler.warnungen}</p>{/if}
 	</div>
 
 	<div class="flex flex-col gap-2">
+		{#if fehlerFelder.length > 0}
+			<p class="alert-error" role="alert">
+				Noch nicht gespeichert. Bitte prüfe {fehlerFelder
+					.map((f) => `„${FELD_NAME[f]}“`)
+					.join(', ')}
+			</p>
+		{/if}
 		<button class="btn-primary" type="submit" disabled={busy}>
 			{busy ? 'Speichere …' : submitLabel}
 		</button>

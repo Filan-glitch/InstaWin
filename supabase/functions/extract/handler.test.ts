@@ -217,7 +217,56 @@ Deno.test('Antwort passt nicht zum Schema: 422', async () => {
 	assert.equal(protokoll[0].ok, false);
 });
 
-Deno.test('Überlastung oder Verbindungsfehler: 503, Konfigurationsfehler: 500', async () => {
+function fehlerAntwort(type: string, message: string) {
+	return { type: 'error', error: { type, message } };
+}
+
+Deno.test('Kontoprobleme (Guthaben, Key, Limit): 503 ki_konto, Grund im Log', async () => {
+	const faelle = [
+		new Anthropic.BadRequestError(
+			400,
+			fehlerAntwort(
+				'invalid_request_error',
+				'Your credit balance is too low to access the Anthropic API.'
+			),
+			undefined,
+			new Headers()
+		),
+		new Anthropic.AuthenticationError(
+			401,
+			fehlerAntwort('authentication_error', 'invalid x-api-key'),
+			undefined,
+			new Headers()
+		),
+		new Anthropic.PermissionDeniedError(
+			403,
+			fehlerAntwort('permission_error', 'not allowed'),
+			undefined,
+			new Headers()
+		)
+	];
+	const original = console.error;
+	const zeilen: string[] = [];
+	console.error = (...args: unknown[]) => zeilen.push(args.join(' '));
+	try {
+		for (const fehler of faelle) {
+			const { handle, protokoll } = setup({
+				antwort: () => {
+					throw fehler;
+				}
+			});
+			const res = await handle(anfrage(GUELTIG));
+			assert.equal(res.status, 503);
+			assert.equal((await res.json()).code, 'ki_konto');
+			assert.equal(protokoll[0].ok, false);
+		}
+	} finally {
+		console.error = original;
+	}
+	assert.match(zeilen[0], /400 invalid_request_error .*credit balance is too low/);
+});
+
+Deno.test('Überlastung oder Verbindungsfehler: 503, ungültige Anfrage: 500', async () => {
 	const ueberlastet = setup({
 		antwort: () => {
 			throw new Anthropic.RateLimitError(429, undefined, 'rate limited', new Headers());
@@ -232,12 +281,17 @@ Deno.test('Überlastung oder Verbindungsfehler: 503, Konfigurationsfehler: 500',
 	});
 	assert.equal((await getrennt.handle(anfrage(GUELTIG))).status, 503);
 
-	const falscherKey = setup({
+	const ungueltig = setup({
 		antwort: () => {
-			throw new Anthropic.AuthenticationError(401, undefined, 'invalid key', new Headers());
+			throw new Anthropic.BadRequestError(
+				400,
+				fehlerAntwort('invalid_request_error', 'output_config.format: invalid schema'),
+				undefined,
+				new Headers()
+			);
 		}
 	});
-	const res = await falscherKey.handle(anfrage(GUELTIG));
+	const res = await ungueltig.handle(anfrage(GUELTIG));
 	assert.equal(res.status, 500);
 	assert.equal((await res.json()).code, 'intern');
 });
