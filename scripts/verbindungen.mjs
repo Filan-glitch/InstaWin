@@ -60,6 +60,31 @@ const EXPECTED_TABLES = [
 	'reminders_sent'
 ];
 
+/** Tabellen, die die App als angemeldete Person liest und schreibt (RLS entscheidet über die Zeilen). */
+const APP_TABLES = [
+	'giveaways',
+	'groups',
+	'members',
+	'participations',
+	'profiles',
+	'push_subscriptions'
+];
+const DML = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+
+/**
+ * Rechte, die es ausdrücklich geben muss. Neue Supabase-Projekte vergeben sie nicht mehr
+ * automatisch („Default privileges for new entities“ aus).
+ * @type {string[]}
+ */
+const EXPECTED_GRANTS = [
+	...APP_TABLES.flatMap((t) => DML.map((p) => `authenticated:${t}:${p}`)),
+	...EXPECTED_TABLES.flatMap((t) => DML.map((p) => `service_role:${t}:${p}`)),
+	...['is_member', 'is_owner', 'shares_group_with', 'create_group', 'join_group'].map(
+		(f) => `authenticated:${f}()`
+	),
+	...['due_reminders', 'extractions_today'].map((f) => `service_role:${f}()`)
+];
+
 const SECRET_VALUES = [
 	env.SUPABASE_ACCESS_TOKEN,
 	env.SUPABASE_DB_PASSWORD,
@@ -546,7 +571,22 @@ async function checkDatabaseState() {
      from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r') as tables,
   (select coalesce(json_agg(tablename order by tablename), '[]'::json)
      from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public') as realtime,
-  (select coalesce(json_agg(jobname order by jobname), '[]'::json) from cron.job) as cron`;
+  (select coalesce(json_agg(jobname order by jobname), '[]'::json) from cron.job) as cron,
+  (select coalesce(json_agg(r.role || ':' || c.relname || ':' || p.priv), '[]'::json)
+     from (values ('authenticated'), ('service_role')) r(role)
+     cross join pg_class c
+     cross join (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) p(priv)
+     where c.relnamespace = 'public'::regnamespace and c.relkind = 'r'
+       and has_table_privilege(r.role, c.oid, p.priv)) as grants,
+  (select coalesce(json_agg(r.role || ':' || f.proname || '()'), '[]'::json)
+     from (values ('authenticated'), ('service_role')) r(role)
+     cross join pg_proc f
+     where f.pronamespace = 'public'::regnamespace
+       and has_function_privilege(r.role, f.oid, 'EXECUTE')) as function_grants,
+  exists (select 1 from pg_default_acl d, aclexplode(d.defaclacl) a
+     where d.defaclnamespace = 'public'::regnamespace and d.defaclrole = 'postgres'::regrole
+       and d.defaclobjtype = 'r' and a.grantee = 'authenticated'::regrole
+       and a.privilege_type = 'SELECT') as auto_expose`;
 	const res = await supabaseCli(['db', 'query', `--remote=${REF}`, '--read-only'], [sql]);
 	if (!res.ok) {
 		report('Datenbank', 'Zustand lesen', 'fail', res.error);
@@ -582,6 +622,47 @@ async function checkDatabaseState() {
 	if (cron.includes('send-reminders'))
 		report('Datenbank', 'Cron-Job', 'ok', 'send-reminders (stündlich)');
 	else report('Datenbank', 'Cron-Job', 'fail', 'send-reminders fehlt');
+
+	/** @type {string[]} */
+	const granted = [
+		.../** @type {string[]} */ (parseMaybeJson(row.grants) ?? []),
+		.../** @type {string[]} */ (parseMaybeJson(row.function_grants) ?? [])
+	];
+	const missingGrants = EXPECTED_GRANTS.filter((g) => !granted.includes(g));
+	const autoExpose = row.auto_expose === true || row.auto_expose === 't';
+	if (missingGrants.length === 0)
+		report(
+			'Datenbank',
+			'Rechte für App und Functions',
+			'ok',
+			`alle ${EXPECTED_GRANTS.length} vorhanden${autoExpose ? '' : ' (ausdrücklich vergeben)'}`
+		);
+	else {
+		/** @type {Map<string, string[]>} */
+		const byObject = new Map();
+		for (const g of missingGrants) {
+			const [role, object, priv] = g.split(':');
+			const key = `${role} → ${object}`;
+			byObject.set(key, [...(byObject.get(key) ?? []), ...(priv ? [priv] : [])]);
+		}
+		const list = [...byObject].map(([k, privs]) =>
+			privs.length ? `${k} (${privs.join(', ')})` : k
+		);
+		report(
+			'Datenbank',
+			'Rechte für App und Functions',
+			'fail',
+			`fehlen ${missingGrants.length}: ${list.slice(0, 8).join('; ')}${list.length > 8 ? ' …' : ''}`
+		);
+	}
+	report(
+		'Datenbank',
+		'Standardrechte für neue Tabellen',
+		'info',
+		autoExpose
+			? 'an: neue Tabellen sind automatisch freigegeben'
+			: 'aus: jede neue Tabelle braucht GRANTs in ihrer Migration'
+	);
 }
 
 async function checkMail() {
@@ -826,7 +907,40 @@ async function checkWebsite(site, strict) {
 		report('Website', 'Unterseiten (SPA-Fallback)', 'fail', `/login liefert HTTP ${login.status}`);
 
 	// JavaScript der App durchsuchen: Ist die Supabase-Adresse aus dem Build drin?
+	// Direkt nach einem Deploy liefert Cloudflare kurz noch alte oder fehlende Dateien aus,
+	// deshalb dann mehrmals versuchen.
 	const expectedHost = SUPABASE_URL ? new URL(SUPABASE_URL).host : '';
+	const versuche = strict ? 5 : 1;
+	let scan = await scanBundle(base, expectedHost);
+	for (let i = 1; i < versuche && !scan.foundExpected; i++) {
+		await new Promise((resolve) => setTimeout(resolve, 15_000));
+		scan = await scanBundle(base, expectedHost);
+	}
+	const info = `${scan.scanned} Dateien durchsucht${scan.failed ? `, ${scan.failed} nicht abrufbar` : ''}`;
+	if (scan.foundExpected) report('Website', 'Supabase im Build', 'ok', `${expectedHost} (${info})`);
+	else if (scan.foundLocal)
+		report(
+			'Website',
+			'Supabase im Build',
+			'fail',
+			'Build nutzt die lokale Supabase: Variablen in GitHub prüfen'
+		);
+	else
+		report(
+			'Website',
+			'Supabase im Build',
+			'fail',
+			`${expectedHost || 'Supabase-Adresse'} nicht im App-Code gefunden (${info}, ${versuche} Versuch${versuche > 1 ? 'e' : ''})`
+		);
+}
+
+/**
+ * Folgt den JavaScript-Importen ab der Startseite und sucht die Supabase-Adresse.
+ * @param {string} base
+ * @param {string} expectedHost
+ */
+async function scanBundle(base, expectedHost) {
+	const home = await http(`${base}/?verbindungstest=${Date.now()}`);
 	const queue = [...home.text.matchAll(/["']((?:\.{0,2}\/)?_app\/[^"'\s]+?\.js)["']/g)].map(
 		(m) => new URL(m[1], `${base}/`).href
 	);
@@ -834,11 +948,15 @@ async function checkWebsite(site, strict) {
 	let foundExpected = false;
 	let foundLocal = false;
 	let scanned = 0;
+	let failed = 0;
 	while (queue.length > 0 && scanned < 150 && !foundExpected) {
 		const url = /** @type {string} */ (queue.shift());
 		const res = await http(url);
 		scanned += 1;
-		if (!res.ok) continue;
+		if (!res.ok) {
+			failed += 1;
+			continue;
+		}
 		if (expectedHost && res.text.includes(expectedHost)) foundExpected = true;
 		if (res.text.includes('127.0.0.1:54321')) foundLocal = true;
 		for (const m of res.text.matchAll(/["'](\.{1,2}\/[^"'\s]+?\.js)["']/g)) {
@@ -849,22 +967,7 @@ async function checkWebsite(site, strict) {
 			}
 		}
 	}
-	if (foundExpected)
-		report('Website', 'Supabase im Build', 'ok', `${expectedHost} (${scanned} Dateien durchsucht)`);
-	else if (foundLocal)
-		report(
-			'Website',
-			'Supabase im Build',
-			'fail',
-			'Build nutzt die lokale Supabase: Variablen in Cloudflare prüfen'
-		);
-	else
-		report(
-			'Website',
-			'Supabase im Build',
-			'fail',
-			`${expectedHost || 'Supabase-Adresse'} nicht im App-Code gefunden (${scanned} Dateien durchsucht)`
-		);
+	return { foundExpected, foundLocal, scanned, failed };
 }
 
 // ---------------------------------------------------------------------------

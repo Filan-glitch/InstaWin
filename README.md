@@ -102,12 +102,14 @@ Das Frontend ist ein Cloudflare Worker ohne eigenen Code: Er liefert den Ordner 
 
 Migrationen werden trotzdem so geschrieben, dass zuerst nur erweitert wird (neue Spalten und Tabellen vor dem Code, der sie nutzt; Löschen erst in einem späteren Deploy). Geöffnete Apps laufen ja noch mit dem alten Code weiter.
 
+**Rechte immer selbst vergeben:** Im Supabase-Projekt ist „Default privileges for new entities“ aus, neue Tabellen und Funktionen sind also für `authenticated` und `service_role` gesperrt. Jede Migration, die eine Tabelle oder Funktion anlegt, braucht deshalb ihre `grant`-Zeilen (Vorlage: `supabase/migrations/20261202000006_grants.sql`). Lokal ist es genauso eingestellt (`api.auto_expose_new_tables: false` in `config.jsonc`), die pgTAP-Tests fallen also schon in der CI auf, wenn ein GRANT fehlt.
+
 ### Verbindungstest
 
 Der Workflow **Verbindungstest** (Actions → Verbindungstest → Run workflow) prüft alle Verbindungen und schreibt eine Tabelle in die Zusammenfassung des Laufs:
 
 - GitHub: alle Secrets und Variablen gesetzt und plausibel
-- Supabase: Access Token, Projektstatus, Region, DB-Passwort, Migrationen, Tabellen mit RLS, Realtime, Cron-Job
+- Supabase: Access Token, Projektstatus, Region, DB-Passwort, Migrationen, Tabellen mit RLS, Realtime, Cron-Job, Rechte (GRANTs) für die App und die Functions
 - Auth: E-Mail-Login, Code-Länge 6, SMTP (Resend), Absender, Mail-Vorlagen mit `{{ .Token }}`, Mail-Limit, Site URL und Redirect URL passend zur App
 - Mail: Testmail über Supabase und Resend an `delivered@resend.dev` (der Testnutzer wird danach gelöscht)
 - KI: Secret `ANTHROPIC_API_KEY` vorhanden (nur der Name, nie der Wert), Function `extract` veröffentlicht, JWT-Prüfung aus, CORS für die App-Adresse, Ablehnung ohne Anmeldung
