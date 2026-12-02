@@ -882,6 +882,120 @@ async function checkEdgeFunctions(appUrl) {
 }
 
 /**
+ * Wie liefen die letzten KI-Aufrufe? Liest Zählwerte aus `extraction_log` und die Logs der
+ * Edge Function. Die Action-Logs sind öffentlich: Es werden nur Status, Fehlerart und gekürzte
+ * Fehlerzeilen ausgegeben, nie Post-Text, Bilder oder Nutzer.
+ */
+async function checkKiProtokoll() {
+	const sql = `select count(*)::int as gesamt, (count(*) filter (where ok))::int as ok,
+  coalesce((select json_agg(x) from (
+     select to_char(created_at at time zone 'Europe/Berlin', 'DD.MM. HH24:MI') as zeit, ok,
+            input_tokens, output_tokens
+     from public.extraction_log order by created_at desc limit 5) x), '[]'::json) as letzte
+from public.extraction_log where created_at > now() - interval '7 days'`;
+	const res = await supabaseCli(['db', 'query', `--remote=${REF}`, '--read-only'], [sql]);
+	if (!res.ok) {
+		report('KI', 'Aufrufe (7 Tage)', 'warn', `nicht lesbar: ${res.error}`);
+	} else {
+		const row = rowsOf(res.data)[0] ?? {};
+		const gesamt = Number(row.gesamt ?? 0);
+		const ok = Number(row.ok ?? 0);
+		/** @type {Array<{ zeit: string, ok: boolean, input_tokens: number | null, output_tokens: number | null }>} */
+		const letzte = /** @type {any} */ (parseMaybeJson(row.letzte)) ?? [];
+		const liste = letzte
+			.map(
+				(l) =>
+					`${l.zeit} ${l.ok ? 'ok' : 'Fehler'} (${l.input_tokens ?? '–'}/${l.output_tokens ?? '–'} Tokens)`
+			)
+			.join('; ');
+		report(
+			'KI',
+			'Aufrufe (7 Tage)',
+			gesamt > 0 && ok === 0 ? 'warn' : 'info',
+			`${gesamt} Aufrufe, ${ok} erfolgreich${liste ? `. Zuletzt: ${liste}` : ''}`
+		);
+	}
+
+	const ende = new Date();
+	const start = new Date(ende.getTime() - 24 * 60 * 60 * 1000);
+	/** @param {string} query */
+	const logs = (query) =>
+		supabaseApi(
+			`/projects/${REF}/analytics/endpoints/logs.all?${new URLSearchParams({
+				sql: query,
+				iso_timestamp_start: start.toISOString(),
+				iso_timestamp_end: ende.toISOString()
+			})}`
+		);
+
+	const edge = await logs(`select function_edge_logs.timestamp, response.status_code, request.method
+from function_edge_logs
+cross join unnest(metadata) as m
+cross join unnest(m.response) as response
+cross join unnest(m.request) as request
+where request.method = 'POST'
+order by timestamp desc
+limit 10`);
+	/** @type {Array<{ timestamp: number, status_code: number }>} */
+	const edgeRows = Array.isArray(edge.json?.result) ? edge.json.result : [];
+	if (!edge.ok || edge.json?.error) {
+		report(
+			'KI',
+			'HTTP-Status (24 h)',
+			'warn',
+			`Logs nicht lesbar: HTTP ${edge.status} ${sanitize(edge.json?.error ?? '')}`
+		);
+	} else {
+		report(
+			'KI',
+			'HTTP-Status (24 h)',
+			'info',
+			edgeRows.length
+				? edgeRows.map((r) => `${zeitBerlin(r.timestamp)} ${r.status_code}`).join('; ')
+				: 'keine Aufrufe'
+		);
+	}
+
+	const fn = await logs(`select function_logs.timestamp, event_message, metadata.level
+from function_logs
+cross join unnest(metadata) as metadata
+where metadata.level in ('error', 'warning') or event_message like 'extract%'
+order by timestamp desc
+limit 15`);
+	/** @type {Array<{ timestamp: number, event_message: string, level: string }>} */
+	const fnRows = Array.isArray(fn.json?.result) ? fn.json.result : [];
+	if (!fn.ok || fn.json?.error) {
+		report(
+			'KI',
+			'Fehler der Function (24 h)',
+			'warn',
+			`Logs nicht lesbar: HTTP ${fn.status} ${sanitize(fn.json?.error ?? '')}`
+		);
+	} else if (fnRows.length === 0) {
+		report('KI', 'Fehler der Function (24 h)', 'ok', 'keine');
+	} else {
+		for (const r of fnRows.slice(0, 8)) {
+			// Nur der Anfang der Zeile: Fehlerart und Status, keine Inhalte aus dem Post.
+			const zeile = String(r.event_message ?? '')
+				.replace(/\s+/g, ' ')
+				.slice(0, 160);
+			report('KI', `Function ${zeitBerlin(r.timestamp)}`, 'warn', `${r.level}: ${zeile}`);
+		}
+	}
+}
+
+/** @param {number} mikrosekunden Zeitstempel der Supabase-Logs */
+function zeitBerlin(mikrosekunden) {
+	return new Date(mikrosekunden / 1000).toLocaleString('de-DE', {
+		timeZone: 'Europe/Berlin',
+		day: '2-digit',
+		month: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit'
+	});
+}
+
+/**
  * Prüft die ausgelieferte App: Startseite, SPA-Fallback und ob der Build die richtige Supabase nutzt.
  * @param {string} site
  * @param {boolean} strict Fehler statt Hinweis, wenn die Seite nicht erreichbar ist
@@ -990,6 +1104,7 @@ async function main() {
 	await guarded('Cloudflare', checkGitBuilds);
 	if (appUrl && authUrls) checkAuthUrls(appUrl, authUrls);
 	if (projectOk) await guarded('KI', () => checkEdgeFunctions(appUrl));
+	if (projectOk) await guarded('KI', checkKiProtokoll);
 
 	const site = appUrl ?? authUrls?.site ?? null;
 	if (site) await guarded('Website', () => checkWebsite(site, NACH_DEPLOY));
