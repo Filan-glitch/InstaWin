@@ -916,77 +916,109 @@ from public.extraction_log where created_at > now() - interval '7 days'`;
 		);
 	}
 
-	const ende = new Date();
-	const start = new Date(ende.getTime() - 24 * 60 * 60 * 1000);
-	/** @param {string} query */
-	const logs = (query) =>
-		supabaseApi(
-			`/projects/${REF}/analytics/endpoints/logs.all?${new URLSearchParams({
-				sql: query,
-				iso_timestamp_start: start.toISOString(),
-				iso_timestamp_end: ende.toISOString()
-			})}`
-		);
-
-	const edge = await logs(`select function_edge_logs.timestamp, response.status_code, request.method
-from function_edge_logs
-cross join unnest(metadata) as m
-cross join unnest(m.response) as response
-cross join unnest(m.request) as request
-where request.method = 'POST'
-order by timestamp desc
-limit 10`);
-	/** @type {Array<{ timestamp: number, status_code: number }>} */
-	const edgeRows = Array.isArray(edge.json?.result) ? edge.json.result : [];
-	if (!edge.ok || edge.json?.error) {
-		report(
-			'KI',
-			'HTTP-Status (24 h)',
-			'warn',
-			`Logs nicht lesbar: HTTP ${edge.status} ${sanitize(edge.json?.error ?? '')}`
-		);
+	const edge = await logEintraege('function-edge', []);
+	if (!edge.ok) {
+		report('KI', 'HTTP-Status (24 h)', 'warn', `Logs nicht lesbar: ${edge.error}`);
 	} else {
+		const aufrufe = edge.eintraege.filter((e) => !e.methode || e.methode === 'POST').slice(0, 10);
 		report(
 			'KI',
 			'HTTP-Status (24 h)',
 			'info',
-			edgeRows.length
-				? edgeRows.map((r) => `${zeitBerlin(r.timestamp)} ${r.status_code}`).join('; ')
-				: 'keine Aufrufe'
+			aufrufe.length
+				? aufrufe.map((e) => `${e.zeit} ${e.status ?? '?'}`).join('; ')
+				: `keine Aufrufe${edge.felder ? ` (Felder: ${edge.felder})` : ''}`
 		);
 	}
 
-	const fn = await logs(`select function_logs.timestamp, event_message, metadata.level
-from function_logs
-cross join unnest(metadata) as metadata
-where metadata.level in ('error', 'warning') or event_message like 'extract%'
-order by timestamp desc
-limit 15`);
-	/** @type {Array<{ timestamp: number, event_message: string, level: string }>} */
-	const fnRows = Array.isArray(fn.json?.result) ? fn.json.result : [];
-	if (!fn.ok || fn.json?.error) {
+	const fn = await logEintraege('functions', ['--level', 'error', '--level', 'warn']);
+	if (!fn.ok) {
+		report('KI', 'Fehler der Function (24 h)', 'warn', `Logs nicht lesbar: ${fn.error}`);
+	} else if (fn.eintraege.length === 0) {
 		report(
 			'KI',
 			'Fehler der Function (24 h)',
-			'warn',
-			`Logs nicht lesbar: HTTP ${fn.status} ${sanitize(fn.json?.error ?? '')}`
+			'ok',
+			`keine${fn.felder ? ` (Felder: ${fn.felder})` : ''}`
 		);
-	} else if (fnRows.length === 0) {
-		report('KI', 'Fehler der Function (24 h)', 'ok', 'keine');
 	} else {
-		for (const r of fnRows.slice(0, 8)) {
+		for (const e of fn.eintraege.slice(0, 8)) {
 			// Nur der Anfang der Zeile: Fehlerart und Status, keine Inhalte aus dem Post.
-			const zeile = String(r.event_message ?? '')
-				.replace(/\s+/g, ' ')
-				.slice(0, 160);
-			report('KI', `Function ${zeitBerlin(r.timestamp)}`, 'warn', `${r.level}: ${zeile}`);
+			report('KI', `Function ${e.zeit}`, 'warn', `${e.level ?? '?'}: ${e.text.slice(0, 160)}`);
 		}
 	}
 }
 
-/** @param {number} mikrosekunden Zeitstempel der Supabase-Logs */
-function zeitBerlin(mikrosekunden) {
-	return new Date(mikrosekunden / 1000).toLocaleString('de-DE', {
+/**
+ * Liest gehostete Logs der letzten 24 h über die Supabase-CLI (`supabase logs`).
+ * @param {string} service z. B. `functions` oder `function-edge`
+ * @param {string[]} flags zusätzliche Filter
+ */
+async function logEintraege(service, flags) {
+	const res = await supabaseCli([
+		'logs',
+		`--remote=${REF}`,
+		'--service',
+		service,
+		'--since',
+		'24h',
+		'--limit',
+		'30',
+		...flags
+	]);
+	if (!res.ok) return { ok: false, error: res.error, eintraege: [], felder: '' };
+	const data = res.data;
+	/** @type {any[]} */
+	const records = Array.isArray(data)
+		? data
+		: (['records', 'rows', 'logs', 'result', 'data', 'entries']
+				.map((k) => data?.[k])
+				.find((v) => Array.isArray(v)) ?? []);
+	/** @param {any} r @param {string[]} keys */
+	const feld = (r, keys) => {
+		for (const k of keys) {
+			for (const quelle of [
+				r,
+				r?.log_attributes,
+				r?.attributes,
+				r?.metadata,
+				r?.response,
+				r?.request
+			]) {
+				const wert = quelle?.[k];
+				if (wert !== undefined && wert !== null && typeof wert !== 'object') return wert;
+			}
+		}
+		return undefined;
+	};
+	const eintraege = records.map((r) => ({
+		zeit: zeitBerlin(feld(r, ['timestamp', 'time', 'ts'])),
+		level: /** @type {string | undefined} */ (feld(r, ['level', 'severity'])),
+		status: feld(r, ['status_code', 'status']),
+		methode: /** @type {string | undefined} */ (feld(r, ['method'])),
+		text: String(feld(r, ['event_message', 'message', 'msg']) ?? '')
+			.replace(/\s+/g, ' ')
+			.trim()
+	}));
+	// Nur Feldnamen, nie Werte: hilft, falls die CLI ihr Format ändert.
+	const felder =
+		records.length === 0
+			? Object.keys(data ?? {}).join(',')
+			: Object.keys(records[0] ?? {}).join(',');
+	return { ok: true, error: '', eintraege, felder: eintraege.length ? '' : felder };
+}
+
+/** @param {unknown} wert Zeitstempel der Supabase-Logs (Mikrosekunden, Millisekunden oder ISO) */
+function zeitBerlin(wert) {
+	let datum = new Date(NaN);
+	if (typeof wert === 'number' || (typeof wert === 'string' && /^\d+$/.test(wert))) {
+		const n = Number(wert);
+		datum = new Date(n > 1e14 ? n / 1000 : n);
+	} else if (typeof wert === 'string') {
+		datum = new Date(wert);
+	}
+	if (Number.isNaN(datum.getTime())) return '?';
+	return datum.toLocaleString('de-DE', {
 		timeZone: 'Europe/Berlin',
 		day: '2-digit',
 		month: '2-digit',
