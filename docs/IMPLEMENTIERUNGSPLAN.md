@@ -156,6 +156,7 @@ InstaWin/
 - `profiles`: eigenes lesen und ändern; fremde nur lesen, wenn man eine gemeinsame Gruppe hat.
 - `push_subscriptions`: nur eigene Zeilen.
 - `reminders_sent`, `extraction_log`: keine Policies, also kein Client-Zugriff.
+- **Rechte (`*_grants.sql`):** Das Projekt vergibt keine Standardrechte auf neue Tabellen und Funktionen. `authenticated` bekommt `select/insert/update/delete` auf die App-Tabellen und `execute` auf die Hilfsfunktionen der Policies, `service_role` alles; `truncate` ist für Clients gesperrt, weil es RLS umgeht. Neue Tabellen und Funktionen brauchen ihre GRANTs in derselben Migration.
 
 ### RPCs (`*_rpc.sql`, alle `security definer`)
 
@@ -237,6 +238,7 @@ InstaWin/
 - **Tests Phase 2:** 43 Unit-Tests (u. a. Zeitumrechnung über die Zeitumstellung, Countdown-Texte, Sortierung und Filter, Formularprüfung), 36 pgTAP-Tests (neu: Upsert des eigenen Status, fremder Status unveränderbar, Gruppe beim Bearbeiten fest, gleicher Post in zwei Gruppen erlaubt, Löschen mit Kaskade, Realtime-Publication).
 
 - **Phase 3 fertig:** Edge Function `extract` (Claude Haiku 5.5 mit Structured Outputs, Prompt in `extract/prompt.ts`), Migration `extractions_today()` für das Tageslimit, `/neu` mit Post-Text (aus dem Teilen-Menü vorbefüllt), bis zu 3 Screenshots (im Browser auf max. 1568 px und 1,5 MB verkleinert, werden nicht gespeichert), Knopf „Mit KI ausfüllen“, gelb markierten Feldern zum Prüfen (Markierung verschwindet beim Bearbeiten), Warnungen und Hinweis, wenn es kein Gewinnspiel ist. Der Post-Text wird als `rohtext` gespeichert. Deploy: `supabase functions deploy extract --use-api` im Deploy-Job; der Verbindungstest prüft Secret, Function, CORS und die Ablehnung ohne Anmeldung.
+- **Nachtrag nach dem ersten Deploy von Phase 2/3:** In der Produktion kam nach dem Login „Dafür fehlt dir die Berechtigung“. Ursache: Das Supabase-Projekt hat „Default privileges for new entities“ aus, lokal war es an; die Migrationen hatten sich auf die Standardrechte verlassen. Behoben mit Migration `20261202000006_grants.sql`, lokal jetzt gleich eingestellt (`auto_expose_new_tables: false`), neue pgTAP-Tests für die Rechte, und der Verbindungstest prüft die GRANTs in der Produktion.
 - **Abweichungen Phase 3:** Ende als deutsche Ortszeit statt ISO-Zeitstempel (passt direkt ins Formular, Umrechnung wie bei der Handeingabe); `max_tokens` 8000 statt 4000; Region „unbekannt“ gibt es für die KI nicht (nichts genannt = leer); Tageslimit als SQL-Funktion statt Zählung im Code.
 - **Tests Phase 3:** 51 Unit-Tests (neu: `normalisiere()`, Formular aus KI-Ergebnis), 9 Deno-Tests der Function mit nachgebautem Claude (CORS, Anmeldung, Eingabeprüfung, Tageslimit vor dem Aufruf, Anfrage-Parameter, Ablehnung, Schemafehler, Überlastung), 41 pgTAP-Tests (neu: Tagesgrenze um Mitternacht deutscher Zeit, Rechte auf `extractions_today()` und `extraction_log`). Dazu ein Ende-zu-Ende-Test im Browser mit der echten Function und einem Claude-Nachbau.
 
