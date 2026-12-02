@@ -43,4 +43,31 @@
 	.alert-info {
 		@apply rounded-xl bg-stone-100 px-4 py-3 text-sm text-stone-700 dark:bg-stone-800 dark:text-stone-200;
 	}
+
+	.alert-warn {
+		@apply rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100;
+	}
+
+	/* Auswahl-Chips für Filter, Regionen und Aufgaben */
+	.chip {
+		@apply inline-flex min-h-9 items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3 text-sm font-medium text-stone-700 transition hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 aria-pressed:border-rose-700 aria-pressed:bg-rose-700 aria-pressed:text-white dark:border-stone-700 dark:bg-stone-900 dark:text-stone-200 dark:hover:bg-stone-800 dark:aria-pressed:border-rose-600 dark:aria-pressed:bg-rose-600;
+	}
+
+	/* Kleine Kennzeichnung, z. B. Region oder Countdown */
+	.badge {
+		@apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap;
+	}
+
+	.field-error {
+		@apply mt-1 text-sm text-red-700 dark:text-red-300;
+	}
+
+	/* Feld, das die KI unsicher oder nicht ausgefüllt hat */
+	.pruefen {
+		@apply -mx-3 rounded-xl bg-amber-50 px-3 py-2 ring-1 ring-amber-300 dark:bg-amber-950/50 dark:ring-amber-700;
+	}
+
+	.pruefen-hinweis {
+		@apply ml-1 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-800 dark:text-amber-100;
+	}
 }

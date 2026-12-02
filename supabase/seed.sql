@@ -47,4 +47,24 @@ values
    '{DE}', null, '{folgen,kommentieren}', '22222222-2222-4222-8222-222222222222'),
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'https://www.instagram.com/p/SeedPost003/', 'SeedPost003',
    '@spielwaren', 'Lego-Set', now() - interval '2 days',
-   '{EU}', null, '{liken,markieren}', '11111111-1111-4111-8111-111111111111');
+   '{EU}', null, '{liken,markieren}', '11111111-1111-4111-8111-111111111111'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'https://www.instagram.com/p/SeedPost004/', 'SeedPost004',
+   '@weinhandel', 'Weinpaket', now() + interval '3 hours',
+   '{DE}', 18, '{folgen,kommentieren,kauf}', '22222222-2222-4222-8222-222222222222'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'https://www.instagram.com/p/SeedPost005/', 'SeedPost005',
+   null, 'Gutschein für ein Wellness-Wochenende', null,
+   '{}', null, '{folgen}', '11111111-1111-4111-8111-111111111111'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'https://www.instagram.com/reel/SeedReel006/', 'SeedReel006',
+   '@buchladen', 'Bücherpaket', now() - interval '10 days',
+   '{DE,AT,CH}', null, '{liken}', '22222222-2222-4222-8222-222222222222');
+
+update public.giveaways
+set ends_at_unsicher = true, warnungen = '{"Kauf nötig","Teilnahme nur über Kommentar mit Foto"}'
+where shortcode = 'SeedPost004';
+
+-- Bob hat beim Kaffee mitgemacht und ignoriert das Weinpaket.
+insert into public.participations (giveaway_id, user_id, status)
+select id, '22222222-2222-4222-8222-222222222222',
+       case shortcode when 'SeedReel002' then 'teilgenommen' else 'ignoriert' end::public.participation_status
+from public.giveaways
+where shortcode in ('SeedReel002', 'SeedPost004', 'SeedPost003');

@@ -5,6 +5,16 @@
 export const REGIONEN = ['DE', 'AT', 'CH', 'EU', 'weltweit', 'US', 'unbekannt'] as const;
 export type Region = (typeof REGIONEN)[number];
 
+export const REGION_LABEL: Record<Region, string> = {
+	DE: 'Deutschland',
+	AT: 'Österreich',
+	CH: 'Schweiz',
+	EU: 'EU',
+	weltweit: 'Weltweit',
+	US: 'USA',
+	unbekannt: 'Unbekannt'
+};
+
 /** Aufgaben, die ein Gewinnspiel verlangen kann. */
 export const AUFGABEN = [
 	'folgen',

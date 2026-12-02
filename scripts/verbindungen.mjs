@@ -1,4 +1,4 @@
-// Verbindungstest für die Produktion: Supabase, Mailversand, Cloudflare Pages und Website.
+// Verbindungstest für die Produktion: Supabase, KI-Function, Mailversand, Cloudflare und Website.
 // Läuft in GitHub Actions (Workflow „Verbindungstest“ und Deploy-Job in „CI“).
 //
 // Das Skript gibt nie Geheimnisse aus: Es meldet nur ausgewählte, unkritische Felder,
@@ -698,6 +698,109 @@ async function checkGitBuilds() {
 }
 
 /**
+ * Edge Function `extract` (KI-Vorbefüllung): Secret, Deploy-Stand und Erreichbarkeit.
+ * Vom Secret wird nur der Name geprüft, nie der Wert.
+ * @param {string | null} appUrl Adresse der App, für die CORS-Prüfung
+ */
+async function checkEdgeFunctions(appUrl) {
+	const secrets = await supabaseApi(`/projects/${REF}/secrets`);
+	if (!secrets.ok || !Array.isArray(secrets.json)) {
+		report(
+			'KI',
+			'Secret ANTHROPIC_API_KEY',
+			'fail',
+			`Secrets nicht lesbar: HTTP ${secrets.status}`
+		);
+	} else {
+		/** @type {string[]} */
+		const names = secrets.json.map((/** @type {{ name?: string }} */ s) => String(s.name ?? ''));
+		if (names.includes('ANTHROPIC_API_KEY'))
+			report(
+				'KI',
+				'Secret ANTHROPIC_API_KEY',
+				'ok',
+				'gesetzt (Gültigkeit zeigt erst ein echter Aufruf)'
+			);
+		else
+			report(
+				'KI',
+				'Secret ANTHROPIC_API_KEY',
+				'fail',
+				'fehlt: Supabase → Edge Functions → Secrets → ANTHROPIC_API_KEY anlegen'
+			);
+	}
+
+	const list = await supabaseApi(`/projects/${REF}/functions`);
+	/** @type {Array<{ slug: string, status?: string, version?: number, verify_jwt?: boolean }>} */
+	const functions = Array.isArray(list.json) ? list.json : [];
+	if (!list.ok) {
+		report('KI', 'Edge Function extract', 'fail', `Liste nicht lesbar: HTTP ${list.status}`);
+		return;
+	}
+	const extract = functions.find((f) => f.slug === 'extract');
+	if (!extract) {
+		report(
+			'KI',
+			'Edge Function extract',
+			NACH_DEPLOY ? 'fail' : 'info',
+			'noch nicht veröffentlicht, das macht der nächste Deploy von main'
+		);
+		return;
+	}
+	report(
+		'KI',
+		'Edge Function extract',
+		extract.status === 'ACTIVE' ? 'ok' : 'warn',
+		`${extract.status ?? 'unbekannt'}, Version ${extract.version ?? '?'}`
+	);
+	if (extract.verify_jwt)
+		report(
+			'KI',
+			'JWT-Prüfung',
+			'fail',
+			'„Verify JWT“ ist an: mit --no-verify-jwt deployen (die Function prüft selbst)'
+		);
+
+	const endpoint = `${SUPABASE_URL}/functions/v1/extract`;
+	if (appUrl) {
+		const res = await fetch(endpoint, {
+			method: 'OPTIONS',
+			headers: {
+				origin: appUrl,
+				'access-control-request-method': 'POST',
+				'access-control-request-headers': 'authorization, content-type, apikey, x-client-info'
+			},
+			signal: AbortSignal.timeout(20_000)
+		});
+		const allowed = res.headers.get('access-control-allow-origin');
+		if (res.status === 204 && allowed === appUrl)
+			report('KI', 'CORS für die App', 'ok', `${appUrl} darf aufrufen`);
+		else
+			report(
+				'KI',
+				'CORS für die App',
+				'fail',
+				`HTTP ${res.status}, erlaubt: ${allowed ?? 'niemand'}. Andere Domain? Secret ALLOWED_ORIGINS setzen`
+			);
+	}
+
+	const anonym = await http(endpoint, {
+		method: 'POST',
+		headers: { apikey: PUBLISHABLE_KEY },
+		body: { url: 'https://www.instagram.com/p/Verbindungstest/', text: 'Test' }
+	});
+	if (anonym.status === 401 && anonym.json?.code === 'anmeldung')
+		report('KI', 'Schutz ohne Anmeldung', 'ok', 'lehnt Aufrufe ohne Anmeldung ab (401)');
+	else
+		report(
+			'KI',
+			'Schutz ohne Anmeldung',
+			'fail',
+			`erwartet 401, erhalten HTTP ${anonym.status}${anonym.json?.code ? ` (${String(anonym.json.code)})` : ''}`
+		);
+}
+
+/**
  * Prüft die ausgelieferte App: Startseite, SPA-Fallback und ob der Build die richtige Supabase nutzt.
  * @param {string} site
  * @param {boolean} strict Fehler statt Hinweis, wenn die Seite nicht erreichbar ist
@@ -783,6 +886,7 @@ async function main() {
 	const appUrl = await guarded('Cloudflare', checkCloudflare);
 	await guarded('Cloudflare', checkGitBuilds);
 	if (appUrl && authUrls) checkAuthUrls(appUrl, authUrls);
+	if (projectOk) await guarded('KI', () => checkEdgeFunctions(appUrl));
 
 	const site = appUrl ?? authUrls?.site ?? null;
 	if (site) await guarded('Website', () => checkWebsite(site, NACH_DEPLOY));

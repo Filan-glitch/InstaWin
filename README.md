@@ -11,8 +11,8 @@ Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Link teilen, eine KI
 | ------------------- | ----------------------------------------------------------------------- |
 | 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI           |
 | 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil |
-| 2 Liste & Echtzeit  | offen                                                                   |
-| 3 KI-Extraktion     | offen                                                                   |
+| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv           |
+| 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text und Screenshots  |
 | 4 Teilen & PWA      | offen                                                                   |
 | 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)    |
 | 6 Live gehen        | offen                                                                   |
@@ -45,6 +45,8 @@ pnpm dev
 
 **Anmelden:** Mit `alice@example.com` oder `bob@example.com` (Testdaten, Gruppe „Adventsrunde“, Code `ADVENT2026`) oder jeder anderen Adresse. Die Mail mit dem 6-stelligen Code landet lokal in Mailpit: http://127.0.0.1:54324.
 
+**KI lokal:** Die Edge Function `extract` braucht einen API-Key. Dafür `supabase/functions/.env` mit `ANTHROPIC_API_KEY=…` anlegen (steht in `.gitignore`) und `pnpm exec supabase functions serve` starten. Ohne Key meldet die App „KI noch nicht eingerichtet“, und man füllt von Hand aus. Die Tests (`pnpm check:functions`) brauchen keinen Key; sie ersetzen Claude durch einen Nachbau.
+
 ## Skripte
 
 | Befehl                 | Zweck                                                |
@@ -54,7 +56,7 @@ pnpm dev
 | `pnpm check`           | Typprüfung (svelte-check)                            |
 | `pnpm lint`            | Prettier und ESLint                                  |
 | `pnpm test`            | Unit-Tests (Vitest)                                  |
-| `pnpm check:functions` | Deno-Typprüfung und Lint für `supabase/functions`    |
+| `pnpm check:functions` | Deno-Typprüfung, Lint und Tests der Edge Functions   |
 | `pnpm db:start`        | Supabase lokal starten                               |
 | `pnpm db:reset`        | Datenbank neu aufsetzen (Migrationen und Testdaten)  |
 | `pnpm db:test`         | RLS- und RPC-Tests (pgTAP)                           |
@@ -66,13 +68,15 @@ pnpm dev
 src/
   env.ts                 Öffentliche Umgebungsvariablen ($app/env/public)
   lib/                   Supabase-Client, Auth- und Gruppen-State, Filter-Logik
-  routes/                Seiten: /, /login, /join/[code], /einstellungen
+  routes/                Seiten: /, /neu, /g/[id], /archiv, /login, /join/[code], /einstellungen
 supabase/
   config.jsonc           Lokale Supabase-Konfiguration
   migrations/            Schema, RLS, RPCs, Realtime und Cron
   tests/                 pgTAP-Tests
   templates/             Login-Mail mit Code
-  functions/_shared/     Code für App und Edge Functions (Instagram-Parser, Regionen)
+  functions/extract/     Edge Function: Gewinnspiel mit Claude auslesen
+  functions/_shared/     Code für App und Edge Functions (Instagram-Parser, Regionen, KI-Schema)
+  functions/deno.json    Import-Map aller Edge Functions (mit deno.lock)
 docs/                    Implementierungsplan
 ```
 
@@ -87,10 +91,11 @@ Push/Merge auf main → GitHub Actions „CI“
  ├─ App: Lint, Typen, Unit-Tests, Build
  ├─ Datenbank: Migrationen und RLS-Tests auf frischem Postgres
  └─ Deploy (nur wenn beides grün ist)
-      1. supabase db push        Migrationen in die Produktion
-      2. pnpm build              mit den Variablen aus GitHub
-      3. wrangler deploy         Cloudflare Worker „instawin“ (nur statische Dateien, wrangler.jsonc)
-      4. Verbindungstest         Datenbank, Cloudflare und Website prüfen
+      1. supabase db push           Migrationen in die Produktion
+      2. supabase functions deploy  Edge Function `extract` (serverseitig gebündelt)
+      3. pnpm build                 mit den Variablen aus GitHub
+      4. wrangler deploy            Cloudflare Worker „instawin“ (nur statische Dateien, wrangler.jsonc)
+      5. Verbindungstest            Datenbank, KI-Function, Cloudflare und Website prüfen
 ```
 
 Das Frontend ist ein Cloudflare Worker ohne eigenen Code: Er liefert den Ordner `build/` aus und beantwortet unbekannte Pfade wie `/login` mit `index.html` (`not_found_handling: single-page-application`). Cloudflare baut nicht selbst aus Git; das macht nur GitHub Actions, damit nichts ungetestet live geht und die Datenbank immer zuerst aktualisiert wird.
@@ -105,6 +110,7 @@ Der Workflow **Verbindungstest** (Actions → Verbindungstest → Run workflow) 
 - Supabase: Access Token, Projektstatus, Region, DB-Passwort, Migrationen, Tabellen mit RLS, Realtime, Cron-Job
 - Auth: E-Mail-Login, Code-Länge 6, SMTP (Resend), Absender, Mail-Vorlagen mit `{{ .Token }}`, Mail-Limit, Site URL und Redirect URL passend zur App
 - Mail: Testmail über Supabase und Resend an `delivered@resend.dev` (der Testnutzer wird danach gelöscht)
+- KI: Secret `ANTHROPIC_API_KEY` vorhanden (nur der Name, nie der Wert), Function `extract` veröffentlicht, JWT-Prüfung aus, CORS für die App-Adresse, Ablehnung ohne Anmeldung
 - Cloudflare: API-Token, Workers-Rechte, Worker vorhanden, keine zusätzlichen Git-Builds
 - Website: Startseite, Unterseiten (SPA-Fallback), richtige Supabase-Adresse im ausgelieferten Code
 
@@ -130,4 +136,5 @@ PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 node scripts/verbindungen.mjs --nur-w
 
 - **Supabase:** Region Frankfurt; Authentication → Emails → SMTP mit Resend (`smtp.resend.com`, Port 465, Benutzer `resend`, Absender auf einer in Resend verifizierten Domain); Vorlagen „Magic Link“ und „Confirm signup“ mit dem Inhalt von `supabase/templates/login-code.html`; Email OTP Length 6; Authentication → URL Configuration: Site URL = Adresse der App, Redirect URL = Adresse der App mit `/**`.
 - **Cloudflare:** Worker `instawin` ohne Git-Verbindung (Settings → Build). Die Adresse ist `https://instawin.<konto-subdomain>.workers.dev`.
-- **Ab Phase 3 und 5:** `ANTHROPIC_API_KEY` als Edge-Function-Secret in Supabase, VAPID-Schlüssel und Vault-Secrets (`project_url`, `reminders_key`). Details im Bauplan.
+- **Supabase, Edge Functions → Secrets:** `ANTHROPIC_API_KEY` (Claude-API-Key, am besten mit Ausgabenlimit in der Claude Console). Optional `ALLOWED_ORIGINS` (kommagetrennt), falls die App unter einer anderen Adresse als `https://instawin.finn-dilan.workers.dev` läuft.
+- **Ab Phase 5:** VAPID-Schlüssel und Vault-Secrets (`project_url`, `reminders_key`). Details im Bauplan.

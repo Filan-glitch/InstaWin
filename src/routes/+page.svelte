@@ -1,7 +1,51 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { clock } from '#lib/clock.svelte.ts';
 	import { errorMessage } from '#lib/errors.ts';
+	import { giveaways } from '#lib/giveaways.svelte.ts';
 	import { groups } from '#lib/groups.svelte.ts';
+	import { STANDARD_FILTER, sichtbareListe, zaehleNachStatus, type ListFilter } from '#lib/list.ts';
+	import { profile } from '#lib/profile.svelte.ts';
+	import FilterBar from '#lib/components/FilterBar.svelte';
+	import GiveawayCard from '#lib/components/GiveawayCard.svelte';
+
+	const FILTER_KEY = 'radar.filter';
+
+	function gespeicherterFilter(): ListFilter {
+		try {
+			const raw = localStorage.getItem(FILTER_KEY);
+			if (raw) return { ...STANDARD_FILTER, ...(JSON.parse(raw) as Partial<ListFilter>) };
+		} catch {
+			// Kein Speicher verfügbar: Standardfilter.
+		}
+		return STANDARD_FILTER;
+	}
+
+	let filter = $state(gespeicherterFilter());
+
+	$effect(() => {
+		try {
+			localStorage.setItem(FILTER_KEY, JSON.stringify(filter));
+		} catch {
+			// Privater Modus o. Ä.: Filter gilt bis zum Neuladen.
+		}
+	});
+
+	const hatProfil = $derived(
+		!!profile.profil && (!!profile.profil.land || !!profile.profil.geburtsjahr)
+	);
+	const liste = $derived(
+		sichtbareListe(giveaways.items, filter, giveaways.statusVon, profile.profil, clock.now)
+	);
+	const zahlen = $derived(
+		zaehleNachStatus(
+			giveaways.items,
+			filter.passtZuMir,
+			giveaways.statusVon,
+			profile.profil,
+			clock.now
+		)
+	);
 
 	let groupName = $state('');
 	let inviteCode = $state('');
@@ -86,22 +130,53 @@
 		{/if}
 	</main>
 {:else}
-	<main class="flex flex-col gap-6 pt-2">
-		<header class="flex items-center justify-between gap-4">
-			<div>
-				<p class="text-sm text-stone-500">Gruppe</p>
-				<h1 class="text-2xl font-semibold">{groups.current.name}</h1>
+	<main class="flex flex-col gap-4 pt-2">
+		<header class="flex items-end justify-between gap-4">
+			<div class="min-w-0">
+				<p class="truncate text-sm text-stone-500">
+					{groups.current.name}
+					{#if giveaways.live}
+						<span
+							class="ml-1 inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
+						>
+							<span class="size-1.5 rounded-full bg-current"></span>live
+						</span>
+					{/if}
+				</p>
+				<h1 class="text-2xl font-semibold">Gewinnspiele</h1>
 			</div>
-			<a class="btn-secondary" href={resolve('/einstellungen')}>Einstellungen</a>
+			<a class="btn-primary shrink-0" href={resolve('/neu')}>＋ Eintragen</a>
 		</header>
 
-		<section class="card text-center">
-			<h2 class="font-semibold">Noch keine Liste</h2>
-			<p class="mt-2 text-sm text-stone-600 dark:text-stone-400">
-				Hier erscheinen bald alle Gewinnspiele deiner Gruppe, sortiert nach „endet bald“. Lade bis
-				dahin schon deine Freunde ein.
-			</p>
-			<a class="btn-link mt-2" href={resolve('/einstellungen')}>Einladungslink anzeigen</a>
-		</section>
+		{#if !giveaways.loaded}
+			<p class="py-16 text-center text-stone-500" role="status">Lädt …</p>
+		{:else if giveaways.error}
+			<p class="alert-error" role="alert">{errorMessage(giveaways.error)}</p>
+		{:else if zahlen.alle === 0 && !filter.passtZuMir}
+			<section class="card text-center">
+				<h2 class="font-semibold">Noch keine Gewinnspiele</h2>
+				<p class="mt-2 text-sm text-stone-600 dark:text-stone-400">
+					Teile ein Gewinnspiel von Instagram oder trag es von Hand ein. Alle in „{groups.current
+						.name}“ sehen es sofort.
+				</p>
+				<a class="btn-primary mt-4" href={resolve('/neu')}>Erstes Gewinnspiel eintragen</a>
+				<a class="btn-link mt-2" href={resolve('/einstellungen')}>Freunde einladen</a>
+			</section>
+		{:else}
+			<FilterBar bind:filter {zahlen} {hatProfil} />
+			{#if liste.length === 0}
+				<p class="alert-info">
+					{filter.status === 'offen'
+						? 'Nichts mehr offen. Gut gemacht!'
+						: 'In diesem Filter ist gerade nichts.'}
+				</p>
+			{:else}
+				<ul class="flex flex-col gap-3">
+					{#each liste as giveaway (giveaway.id)}
+						<li><GiveawayCard {giveaway} /></li>
+					{/each}
+				</ul>
+			{/if}
+		{/if}
 	</main>
 {/if}

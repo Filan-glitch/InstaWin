@@ -6,7 +6,7 @@ Grundlage ist das Konzept „Gewinnspiel-Radar – Techstack & Architektur“ (C
 
 Ziel dieses Plans: aus dem Konzept einen umsetzbaren Bauplan machen, mit Repo-Struktur, Datenbankschema, Schnittstellen, Phasen und Tests. Wir gehen **direkt zum MVP** (kein Claude-Artifact-Prototyp). Zieltermin MVP: **Mo 7.12.2026**, Saisonende 24.12.
 
-**Stand 2.12.2026:** Phase 0 und 1 sind umgesetzt und getestet (siehe Abschnitt 6). Weiter geht es mit Phase 2.
+**Stand 2.12.2026:** Phase 0 bis 3 sind umgesetzt und getestet, Phase 0–1 laufen schon in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 4.
 
 ---
 
@@ -167,17 +167,19 @@ InstaWin/
 
 - `alter publication supabase_realtime add table giveaways, participations;`
 - Der Client abonniert `giveaways` mit Filter `group_id=eq.<id>` und die eigenen `participations` mit `user_id=eq.<me>`, damit der Status auch zwischen eigenen Geräten synchron bleibt.
+- Löschungen lassen sich in Realtime nicht filtern. Deshalb gibt es ein zweites, ungefiltertes Abo nur für `DELETE` auf `giveaways`; es liefert nur die ID, und RLS sorgt dafür, dass nur Löschungen aus eigenen Gruppen ankommen.
+- Nach einem Verbindungsabbruch und nach mehr als 60 s im Hintergrund lädt der Client die Liste neu, weil iOS Verbindungen im Hintergrund kappt und Realtime verpasste Ereignisse nicht nachliefert.
 - pg_cron `0 * * * *` ruft per `net.http_post` die Function `send-reminders` auf. URL und Service-Key liegen in Supabase Vault.
 
 ### Edge Function `extract`
 
-- Eingabe: `{ url: string, text?: string (max. 5.000 Zeichen), images?: string[] (max. 3, je max. 1,5 MB Base64) }`. CORS nur für die App-Domain.
-- Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ends_at` (ISO oder null), `ends_at_unsicher`, `regionen` (enum DE/AT/CH/EU/weltweit/US/unbekannt), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`.
-- Aufruf:
+- Eingabe: `{ url: string, text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
+- Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ende` (deutsche Ortszeit `YYYY-MM-DDTHH:MM` oder null), `ende_unsicher`, `regionen` (DE/AT/CH/EU/weltweit/US; nichts genannt = leere Liste), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`. Das Schema für Claude ist bewusst locker; `normalisiere()` prüft danach streng (echtes Datum, nur http(s)-Links, Alter 0–99, Längen wie in der Datenbank) und markiert verworfene Felder als unsicher.
+- Aufruf (`extract/handler.ts`, SDK `@anthropic-ai/sdk` 1.14.0 fest in `functions/deno.json`):
   ```ts
   const res = await client.messages.parse({
   	model: 'claude-haiku-5-5',
-  	max_tokens: 4000,
+  	max_tokens: 8000, // Puffer für adaptives Denken, das mitzählt
   	output_config: { effort: 'low', format: zodOutputFormat(GiveawayExtraction) },
   	system: SYSTEM_PROMPT, // Kern-Prompt aus dem Konzept + Regeln für Regionen, Aufgaben, Fake-Merkmale
   	messages: [
@@ -185,14 +187,14 @@ InstaWin/
   			role: 'user',
   			content: [
   				...imageBlocks,
-  				{ type: 'text', text: `Heute: ${heute} (Europe/Berlin)\nURL: ${url}\n\n${text}` }
+  				{ type: 'text', text: nutzerText(jetzt, url, text) } // Datum in deutscher Zeit, Post-Text in <post>…</post>
   			]
   		}
   	]
   });
   ```
-- Fehler: `stop_reason === "refusal"` oder `"max_tokens"`, oder `parsed_output === null`, liefert 422 mit „Bitte von Hand ausfüllen“. Haiku 5.5 hat bei Ablehnungen keinen serverseitigen Ersatz. Bei 429 oder 5xx wiederholt das SDK selbst. Jeder Aufruf landet in `extraction_log`.
-- Kostenschutz: 50 Aufrufe pro Person und Tag, dazu ein Ausgabenlimit in der Claude Console.
+- Fehler: `stop_reason === "refusal"` oder `"max_tokens"`, `parsed_output === null` oder eine Antwort, die nicht zum Schema passt, liefert 422 mit „Bitte von Hand ausfüllen“. Haiku 5.5 hat bei Ablehnungen keinen serverseitigen Ersatz. Bei 429 oder 5xx wiederholt das SDK selbst (2×, Timeout 60 s); bleibt es dabei, kommt 503 „KI gerade nicht erreichbar“. Ohne API-Key 503 „noch nicht eingerichtet“. Jeder Aufruf landet in `extraction_log` (Tokens, ok ja/nein).
+- Kostenschutz: 50 Aufrufe pro Person und Tag (deutsche Zeit, zählt `extractions_today()`, nur für den Service-Key aufrufbar), dazu ein Ausgabenlimit in der Claude Console. Das Limit greift vor dem Claude-Aufruf.
 
 ### Edge Function `send-reminders`
 
@@ -230,8 +232,13 @@ InstaWin/
 - **Phase 1 fertig:** 4 Migrationen, Testdaten, 24 pgTAP-Tests, Login per Code, Gruppe gründen, Beitreten per Link oder Code, Profil, Mitgliederliste, Gruppe verlassen. Typen sind aus dem lokalen Schema generiert (`pnpm db:types`).
 - **Abweichung:** `members.user_id` verweist auf `profiles` statt direkt auf `auth.users`, damit die App Mitglieder samt Namen in einer Abfrage lädt.
 - **Vorgezogen:** `due_reminders()`, `reminders_sent` und der stündliche Cron-Job stehen schon in der Datenbank. Der Job tut nichts, bis in Phase 5 die Edge Function und die Vault-Secrets da sind.
+- **Deploy fertig:** Push auf `main` → Tests → `supabase db push` → `pnpm build` → `wrangler deploy` → Verbindungstest. Abweichung vom Konzept: Cloudflare **Worker mit statischen Assets** statt Pages-Projekt (`wrangler.jsonc`, SPA-Fallback). Der Verbindungstest (`scripts/verbindungen.mjs`) prüft Supabase, Auth-Einstellungen, Mailversand über Resend, Cloudflare und die ausgelieferte Website. Phase 0–1 laufen unter `https://instawin.finn-dilan.workers.dev`.
+- **Phase 2 fertig:** Stores für Gewinnspiele mit Realtime (`giveaways.svelte.ts`), Profil und eine gemeinsame Uhr; Liste „endet bald zuerst“ mit Status-Filter und „Nur, wo ich mitmachen darf“ (Filter bleibt pro Gerät gespeichert); Status-Schalter mit sofortiger Anzeige und Rücksprung bei Fehler; `/neu` mit Vorbefüllung aus `?url=`/`?text=` und Dublettenhinweis; `/g/[id]` mit Details, „Wer hat mitgemacht?“, Bearbeiten für alle, Löschen nur für den Ersteller; `/archiv` in 30er-Seiten; untere Navigation. Zeiten werden immer in deutscher Zeit eingegeben und angezeigt, unabhängig von der Zeitzone des Geräts.
+- **Tests Phase 2:** 43 Unit-Tests (u. a. Zeitumrechnung über die Zeitumstellung, Countdown-Texte, Sortierung und Filter, Formularprüfung), 36 pgTAP-Tests (neu: Upsert des eigenen Status, fremder Status unveränderbar, Gruppe beim Bearbeiten fest, gleicher Post in zwei Gruppen erlaubt, Löschen mit Kaskade, Realtime-Publication).
 
-**Von dir nötig (kann ich nicht übernehmen):** Supabase-Projekt in Frankfurt anlegen, SMTP-Konto, Claude-API-Key, Cloudflare-Pages-Projekt. Die Schritte stehen in der README.
+- **Phase 3 fertig:** Edge Function `extract` (Claude Haiku 5.5 mit Structured Outputs, Prompt in `extract/prompt.ts`), Migration `extractions_today()` für das Tageslimit, `/neu` mit Post-Text (aus dem Teilen-Menü vorbefüllt), bis zu 3 Screenshots (im Browser auf max. 1568 px und 1,5 MB verkleinert, werden nicht gespeichert), Knopf „Mit KI ausfüllen“, gelb markierten Feldern zum Prüfen (Markierung verschwindet beim Bearbeiten), Warnungen und Hinweis, wenn es kein Gewinnspiel ist. Der Post-Text wird als `rohtext` gespeichert. Deploy: `supabase functions deploy extract --use-api` im Deploy-Job; der Verbindungstest prüft Secret, Function, CORS und die Ablehnung ohne Anmeldung.
+- **Abweichungen Phase 3:** Ende als deutsche Ortszeit statt ISO-Zeitstempel (passt direkt ins Formular, Umrechnung wie bei der Handeingabe); `max_tokens` 8000 statt 4000; Region „unbekannt“ gibt es für die KI nicht (nichts genannt = leer); Tageslimit als SQL-Funktion statt Zählung im Code.
+- **Tests Phase 3:** 51 Unit-Tests (neu: `normalisiere()`, Formular aus KI-Ergebnis), 9 Deno-Tests der Function mit nachgebautem Claude (CORS, Anmeldung, Eingabeprüfung, Tageslimit vor dem Aufruf, Anfrage-Parameter, Ablehnung, Schemafehler, Überlastung), 41 pgTAP-Tests (neu: Tagesgrenze um Mitternacht deutscher Zeit, Rechte auf `extractions_today()` und `extraction_log`). Dazu ein Ende-zu-Ende-Test im Browser mit der echten Function und einem Claude-Nachbau.
 
 ---
 
@@ -245,6 +252,8 @@ InstaWin/
 - `supabase test db` (pgTAP): Nutzer A sieht Gruppe B nicht, `join_group` funktioniert, fremde `participations` sind nicht schreibbar, `due_reminders` liefert die richtigen Zeilen.
 
 **Ergebnis Phase 0–1 (2.12.2026):** `pnpm lint`, `pnpm check`, `pnpm test` (16 Unit-Tests), `pnpm check:functions` und `pnpm build` grün. Gegen ein frisch gestartetes lokales Supabase (`supabase db start`, wie in CI) laufen alle Migrationen durch und alle 24 pgTAP-Tests bestehen. Ein Playwright-Durchlauf gegen den Build hat Login per Code (aus Mailpit), Gruppenansicht, Profil speichern, Beitritt per Einladungslink, falschen Code, eigene Gruppe gründen und die Weiterleitung ohne Anmeldung geprüft.
+
+**Ergebnis Phase 2 (2.12.2026):** Lint, Typcheck, 43 Unit-Tests, Functions-Check, Build und 36 pgTAP-Tests grün. Playwright mit zwei Personen (Alice, Bob) und einem zweiten Gerät von Bob, Browser in New York: Sortierung und Ausblenden abgelaufener Einträge, Countdown, Status-Filter, „passt zu mir“ (Bob, 17, aus Österreich), Eintragen mit Vorbefüllung aus geteiltem Text und Pflichtfeldprüfung, Enddatum in deutscher Zeit, neuer Eintrag erscheint bei Bob ohne Neuladen, Dublettenhinweis, Status bleibt nach Neuladen und synchronisiert zwischen Bobs Geräten, „Wer hat mitgemacht?“, Bearbeiten durch Bob erscheint live bei Alice, Löschen nur durch die Erstellerin (Bobs offene Detailseite zeigt „gelöscht“), Archiv sortiert und Archiv-Detail, Einstellungen, unbekannte ID, keine Fehler auf der Seite (24 von 24 Prüfungen).
 
 **Ende zu Ende (ab Phase 2–5, lokal mit `supabase start`)**
 
