@@ -1,12 +1,16 @@
-// Cloudflare Worker, der nur die statische App ausliefert (kein eigener Server-Code).
+// Cloudflare Worker, der die statische App ausliefert. Eigener Code läuft nur für /teilen
+// (cloudflare/worker.js), alle anderen Anfragen gehen direkt an die Dateien.
 // Deploy aus GitHub Actions: Job „Deploy“ in .github/workflows/ci.yml.
 {
 	"name": "instawin",
 	"compatibility_date": "2026-11-01",
 	"workers_dev": true,
 	"preview_urls": false,
+	"main": "cloudflare/worker.js",
 	"assets": {
 		"directory": "./build",
+		"binding": "ASSETS",
+		"run_worker_first": ["/teilen"],
 		// Unbekannte Pfade wie /login oder /g/123 liefern index.html; die App routet selbst.
 		"not_found_handling": "single-page-application"
 	}

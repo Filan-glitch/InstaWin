@@ -5,8 +5,10 @@
 	import { auth } from '#lib/auth.svelte.ts';
 	import { errorMessage } from '#lib/errors.ts';
 	import { groups, inviteLink } from '#lib/groups.svelte.ts';
+	import { installation } from '#lib/installation.svelte.ts';
 	import { profile } from '#lib/profile.svelte.ts';
 	import { supabase } from '#lib/supabase.ts';
+	import InstallHinweis from '#lib/components/InstallHinweis.svelte';
 
 	interface Member {
 		user_id: string;
@@ -216,6 +218,57 @@
 				Gruppe verlassen
 			</button>
 		</section>
+	{/if}
+
+	<section class="card flex flex-col gap-4" aria-labelledby="teilen-titel">
+		<h2 id="teilen-titel" class="font-semibold">So kommen Gewinnspiele in den Radar</h2>
+		{#if installation.geraet.plattform !== 'ios'}
+			<div>
+				<h3 class="text-sm font-medium text-stone-700 dark:text-stone-300">Android</h3>
+				<ul
+					class="mt-1 flex list-disc flex-col gap-1 pl-5 text-sm text-stone-600 dark:text-stone-400"
+				>
+					<li>
+						In Instagram beim Post auf „Teilen“ tippen und im Teilen-Menü „Radar“ wählen (eventuell
+						erst „Mehr“ oder „Teilen über …“). Der Link ist dann schon eingetragen.
+					</li>
+					<li>
+						Für die KI: Screenshots vom Post und von der Beschreibung machen, in der Galerie
+						auswählen und über „Teilen“ an „Radar“ schicken.
+					</li>
+				</ul>
+				<p class="mt-1 text-xs text-stone-500">
+					Das geht, sobald der Radar als App installiert ist.
+				</p>
+			</div>
+		{/if}
+		{#if installation.geraet.plattform !== 'android'}
+			<div>
+				<h3 class="text-sm font-medium text-stone-700 dark:text-stone-300">iPhone</h3>
+				<ul
+					class="mt-1 flex list-disc flex-col gap-1 pl-5 text-sm text-stone-600 dark:text-stone-400"
+				>
+					<li>
+						Screenshots vom Post und von der Beschreibung machen. Im Radar auf „＋ Eintragen“ und
+						beim „＋“ die Screenshots wählen.
+					</li>
+					<li>
+						Den Link holst du in Instagram mit „Teilen“ und „Link kopieren“, im Radar tippst du dann
+						auf „Einfügen“.
+					</li>
+				</ul>
+				<p class="mt-1 text-xs text-stone-500">
+					Im Teilen-Menü des iPhones können Web-Apps nicht erscheinen, deshalb der Weg über
+					Kopieren.
+				</p>
+			</div>
+		{/if}
+	</section>
+
+	{#if installation.installiert}
+		<p class="alert-info">Der Radar ist auf diesem Gerät als App installiert.</p>
+	{:else}
+		<InstallHinweis />
 	{/if}
 
 	<section class="card flex items-center justify-between gap-4">

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { onDestroy, onMount } from 'svelte';
+	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { MAX_POSTTEXT, MAX_SCREENSHOTS, type Extraktion } from '#shared/extraction-schema.ts';
@@ -8,6 +8,7 @@
 	import { verkleinere, type Screenshot } from '#lib/bilder.ts';
 	import { errorMessage } from '#lib/errors.ts';
 	import { liesAus } from '#lib/extract.ts';
+	import { bereiteAuf, holeGeteiltes } from '#lib/teilen.ts';
 	import {
 		leereWerte,
 		markierungAus,
@@ -20,24 +21,30 @@
 	import { groups } from '#lib/groups.svelte.ts';
 	import GiveawayForm from '#lib/components/GiveawayForm.svelte';
 
-	// Vorbefüllt aus dem Teilen-Menü (Phase 4) oder einem Link: ?url=…, ?text=…, ?title=…
+	// Vorbefüllt aus einem Link (?url=…, ?text=…, ?title=…) oder aus dem Teilen-Menü
+	// (?geteilt=<id>, abgelegt vom Service Worker, siehe onMount).
 	const params = page.url.searchParams;
-	const geteilt = findInstagramLink(params.get('url'), params.get('text'), params.get('title'));
-	// Android teilt oft Beschreibung und Link zusammen im Feld `text`.
-	const geteilterText = (params.get('text') ?? '').replace(/https?:\/\/\S+/g, '').trim();
+	const start = bereiteAuf({
+		url: params.get('url'),
+		text: params.get('text'),
+		title: params.get('title')
+	});
 
-	let werte = $state(leereWerte(geteilt?.url ?? params.get('url') ?? ''));
+	let werte = $state(leereWerte(start.url));
 	let fehler = $state<FormFehler>({});
 	let markiert = $state<Markierung>({});
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let dublette = $state<{ id: string; gewinn: string | null } | null>(null);
 
-	let posttext = $state(geteilterText.length >= 20 ? geteilterText.slice(0, MAX_POSTTEXT) : '');
+	let posttext = $state(start.posttext);
 	let screenshots = $state<Screenshot[]>([]);
 	let kiLaeuft = $state(false);
 	let kiFehler = $state<string | null>(null);
 	let kiErgebnis = $state<Extraktion | null>(null);
+	let teilenHinweis = $state<{ fehler: boolean; text: string } | null>(null);
+	let einfuegenFehler = $state<string | null>(null);
+	const kannEinfuegen = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
 
 	const link = $derived(findInstagramLink(werte.url));
 	const hatInhalt = $derived(posttext.trim().length > 0 || screenshots.length > 0);
@@ -66,18 +73,87 @@
 		};
 	});
 
-	async function waehleBilder(event: Event & { currentTarget: HTMLInputElement }) {
-		const input = event.currentTarget;
-		const dateien = [...(input.files ?? [])].slice(0, MAX_SCREENSHOTS - screenshots.length);
-		input.value = '';
+	/** Fügt Bilder bis zur Höchstzahl hinzu und gibt zurück, wie viele es geschafft haben. */
+	async function fuegeBilderHinzu(dateien: File[]): Promise<number> {
 		kiFehler = null;
-		for (const datei of dateien) {
+		let hinzu = 0;
+		for (const datei of dateien.slice(0, MAX_SCREENSHOTS - screenshots.length)) {
 			try {
 				screenshots.push(await verkleinere(datei));
+				hinzu++;
 			} catch {
 				kiFehler = `„${datei.name}“ ließ sich nicht als Bild lesen.`;
 			}
 		}
+		return hinzu;
+	}
+
+	async function waehleBilder(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
+		const dateien = [...(input.files ?? [])];
+		input.value = '';
+		await fuegeBilderHinzu(dateien);
+	}
+
+	const LINK_KOPIEREN =
+		'In Instagram auf „Teilen“ und „Link kopieren“ tippen, dann hier „Einfügen“.';
+
+	onMount(() => {
+		const id = params.get('geteilt');
+		if (id) void uebernimmGeteiltes(id);
+	});
+
+	/** Übernimmt, was der Service Worker aus dem Teilen-Menü abgelegt hat. */
+	async function uebernimmGeteiltes(id: string) {
+		// Adresse aufräumen, damit Neuladen nicht noch einmal danach sucht.
+		void replaceState(resolve('/neu'), {});
+		if (id === 'fehler') {
+			teilenHinweis = {
+				fehler: true,
+				text: 'Das Teilen hat diesmal nicht geklappt, weil die App gerade erst eingerichtet wurde. Bitte teile noch einmal.'
+			};
+			return;
+		}
+		const paket = await holeGeteiltes(id).catch(() => null);
+		if (!paket) {
+			teilenHinweis = {
+				fehler: true,
+				text: 'Das Geteilte ist nicht mehr da. Bitte teile noch einmal.'
+			};
+			return;
+		}
+		const geteilt = bereiteAuf(paket);
+		if (geteilt.url && !werte.url.trim()) werte.url = geteilt.url;
+		if (geteilt.posttext && !posttext.trim()) posttext = geteilt.posttext;
+		const hinzu = await fuegeBilderHinzu(paket.bilder);
+		if (hinzu === 0) return;
+		const teile = [hinzu === 1 ? '1 Screenshot übernommen.' : `${hinzu} Screenshots übernommen.`];
+		if (paket.bilder.length + paket.weitereBilder > hinzu && !kiFehler) {
+			teile.push(`Mehr als ${MAX_SCREENSHOTS} gehen nicht, den Rest habe ich weggelassen.`);
+		}
+		teile.push('Tippe auf „Mit KI ausfüllen“.');
+		if (!geteilt.link) teile.push(`Den Link zum Post brauchst du zum Speichern: ${LINK_KOPIEREN}`);
+		teilenHinweis = { fehler: false, text: teile.join(' ') };
+	}
+
+	async function einfuegen() {
+		einfuegenFehler = null;
+		let inhalt: string;
+		try {
+			inhalt = await navigator.clipboard.readText();
+		} catch {
+			einfuegenFehler =
+				'Einfügen wurde nicht erlaubt. Tippe lange ins Feld und wähle dort „Einfügen“.';
+			return;
+		}
+		const eingefuegt = bereiteAuf({ text: inhalt });
+		if (!eingefuegt.link) {
+			einfuegenFehler = `In der Zwischenablage ist kein Instagram-Link. ${LINK_KOPIEREN}`;
+			return;
+		}
+		werte.url = eingefuegt.link.url;
+		if (eingefuegt.posttext && !posttext.trim()) posttext = eingefuegt.posttext;
+		fehler = { ...fehler, url: undefined };
 	}
 
 	function entferneBild(index: number) {
@@ -89,7 +165,8 @@
 
 	async function mitKi() {
 		kiFehler = null;
-		if (!link) {
+		// Ohne Link geht es auch (z. B. nur geteilte Screenshots); ein falscher Link wird aber gemeldet.
+		if (werte.url.trim() && !link) {
 			fehler = {
 				...fehler,
 				url: 'Das ist kein Link zu einem Instagram-Post, Reel oder einer Story.'
@@ -103,7 +180,7 @@
 		kiLaeuft = true;
 		try {
 			const ergebnis = await liesAus({
-				url: link.url,
+				url: link?.url,
 				text: posttext.trim() || undefined,
 				bilder: screenshots.map(({ media_type, data }) => ({ media_type, data }))
 			});
@@ -160,6 +237,15 @@
 			Für „{groups.current.name}“. Pflicht sind nur der Link und was es zu gewinnen gibt.
 		</p>
 
+		{#if teilenHinweis}
+			<p
+				class={teilenHinweis.fehler ? 'alert-warn' : 'alert-info'}
+				role={teilenHinweis.fehler ? 'alert' : 'status'}
+			>
+				{teilenHinweis.text}
+			</p>
+		{/if}
+
 		<div class="card">
 			<GiveawayForm
 				bind:werte
@@ -169,7 +255,18 @@
 				submitLabel="Speichern"
 				onsubmit={speichern}
 			>
+				{#snippet nebenLink()}
+					{#if kannEinfuegen}
+						<button type="button" class="btn-secondary shrink-0" onclick={einfuegen}>
+							Einfügen
+						</button>
+					{/if}
+				{/snippet}
+
 				{#snippet nachLink()}
+					{#if einfuegenFehler}
+						<p class="field-error" role="alert">{einfuegenFehler}</p>
+					{/if}
 					{#if dublette}
 						<p class="alert-warn mt-2" role="status">
 							Schon eingetragen{dublette.gewinn ? `: ${dublette.gewinn}` : ''}.
@@ -185,20 +282,10 @@
 							<div>
 								<h2 id="ki-titel" class="font-semibold">Mit KI ausfüllen</h2>
 								<p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-									Beschreibung einfügen oder Screenshots wählen. Beides geht zur Auswertung an
-									Claude (Anthropic); Screenshots werden nicht gespeichert.
+									Mach Screenshots vom Post und von der Beschreibung (vorher auf „mehr“ tippen) und
+									wähle sie hier aus. Kopierten Text kannst du auch einfügen. Beides geht zur
+									Auswertung an Claude (Anthropic); Screenshots werden nicht gespeichert.
 								</p>
-							</div>
-
-							<div>
-								<label class="label" for="posttext">Text aus dem Post</label>
-								<textarea
-									id="posttext"
-									class="input"
-									rows="3"
-									maxlength={MAX_POSTTEXT}
-									placeholder="Beschreibung aus Instagram hier einfügen"
-									bind:value={posttext}></textarea>
 							</div>
 
 							<div>
@@ -243,6 +330,19 @@
 								</ul>
 							</div>
 
+							<div>
+								<label class="label" for="posttext">
+									Text aus dem Post (falls du ihn kopieren kannst)
+								</label>
+								<textarea
+									id="posttext"
+									class="input"
+									rows="3"
+									maxlength={MAX_POSTTEXT}
+									placeholder="Beschreibung aus Instagram hier einfügen"
+									bind:value={posttext}></textarea>
+							</div>
+
 							<button
 								type="button"
 								class="btn-secondary"
@@ -262,6 +362,9 @@
 									<p class="alert-warn">
 										Das sieht nicht nach einem Gewinnspiel aus. Prüf den Post, bevor du speicherst.
 									</p>
+								{/if}
+								{#if !link}
+									<p class="alert-warn">Jetzt fehlt noch der Link zum Post. {LINK_KOPIEREN}</p>
 								{/if}
 								<p class="alert-info">
 									Von der KI ausgefüllt.

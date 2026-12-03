@@ -114,6 +114,7 @@ Deno.test('Ungültige Eingaben werden abgelehnt', async () => {
 		['kein json', 'eingabe'],
 		[{ url: 'https://example.com/x', text: 'Gewinnspiel' }, 'kein_link'],
 		[{ url: GUELTIG.url }, 'kein_inhalt'],
+		[{}, 'kein_inhalt'],
 		[{ url: GUELTIG.url, text: 'x'.repeat(5001) }, 'eingabe'],
 		[{ ...GUELTIG, bilder: Array(4).fill(GUELTIG.bilder[0]) }, 'eingabe'],
 		[{ ...GUELTIG, bilder: [{ media_type: 'image/gif', data: 'aGFsbG8=' }] }, 'eingabe'],
@@ -186,6 +187,19 @@ Deno.test('Erfolg: Anfrage an Claude und bereinigtes Ergebnis', async () => {
 			ok: true
 		}
 	]);
+});
+
+Deno.test('Nur Screenshots ohne Link (aus dem Teilen-Menü)', async () => {
+	for (const url of [undefined, '', '   ']) {
+		const { handle, aufrufe } = setup();
+		const res = await handle(anfrage({ url, bilder: GUELTIG.bilder }));
+		assert.equal(res.status, 200, `url: ${JSON.stringify(url)}`);
+		const params = aufrufe[0] as Anthropic.MessageCreateParams;
+		const inhalt = params.messages[0].content as Anthropic.ContentBlockParam[];
+		const text = inhalt.at(-1) as Anthropic.TextBlockParam;
+		assert.match(text.text, /Link zum Post: nicht angegeben\./);
+		assert.match(text.text, /Kein Text kopiert, nur Screenshots\./);
+	}
 });
 
 Deno.test('Ablehnung oder abgeschnittene Antwort: 422, protokolliert als Fehlschlag', async () => {

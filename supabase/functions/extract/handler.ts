@@ -20,7 +20,8 @@ export const TAGESLIMIT = 50;
 export const MAX_BILD_BASE64 = Math.ceil((1.5 * 1024 * 1024 * 4) / 3);
 
 const Eingabe = z.object({
-	url: z.string().max(500),
+	/** Fehlt, wenn nur Screenshots geteilt wurden; der Link kommt dann vor dem Speichern dazu. */
+	url: z.string().max(500).optional(),
 	text: z.string().max(MAX_POSTTEXT).optional(),
 	bilder: z
 		.array(
@@ -137,8 +138,8 @@ export function createHandler(deps: Abhaengigkeiten) {
 			return antworte(400, { fehler: 'Die Anfrage ist kein gültiges JSON.', code: 'eingabe' });
 		}
 
-		const link = findInstagramLink(eingabe.url);
-		if (!link) {
+		const link = eingabe.url?.trim() ? findInstagramLink(eingabe.url) : null;
+		if (eingabe.url?.trim() && !link) {
 			return antworte(400, {
 				fehler: 'Das ist kein Link zu einem Instagram-Post, Reel oder einer Story.',
 				code: 'kein_link'
@@ -194,7 +195,7 @@ export function createHandler(deps: Abhaengigkeiten) {
 								type: 'image',
 								source: { type: 'base64', media_type: bild.media_type, data: bild.data }
 							})),
-							{ type: 'text', text: nutzerText(deps.jetzt(), link.url, eingabe.text) }
+							{ type: 'text', text: nutzerText(deps.jetzt(), link?.url ?? null, eingabe.text) }
 						]
 					}
 				]

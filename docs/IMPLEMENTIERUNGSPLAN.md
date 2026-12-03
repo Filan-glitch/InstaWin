@@ -6,21 +6,22 @@ Grundlage ist das Konzept „Gewinnspiel-Radar – Techstack & Architektur“ (C
 
 Ziel dieses Plans: aus dem Konzept einen umsetzbaren Bauplan machen, mit Repo-Struktur, Datenbankschema, Schnittstellen, Phasen und Tests. Wir gehen **direkt zum MVP** (kein Claude-Artifact-Prototyp). Zieltermin MVP: **Mo 7.12.2026**, Saisonende 24.12.
 
-**Stand 2.12.2026:** Phase 0 bis 3 sind umgesetzt und getestet, Phase 0–1 laufen schon in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 4.
+**Stand 3.12.2026:** Phase 0 bis 4 sind umgesetzt und getestet, Phase 0–3 laufen in Produktion (siehe Abschnitt 6). Weiter geht es mit Phase 5.
 
 ---
 
 ## 1. Änderungen gegenüber dem Konzept
 
-| #   | Konzept                            | Plan                                                      | Grund                                                                                                                                                                                    |
-| --- | ---------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Login per Magic Link               | E-Mail mit **6-stelligem Code** (Link bleibt drin)        | Eine iPhone-PWA auf dem Home-Bildschirm hat eigenen Speicher; ein Klick auf den Link meldet nur Safari an, nicht die App. Den Code tippt man direkt in der App ein.                      |
-| 2   | Supabase-Mails                     | **Eigener SMTP-Dienst** (Brevo oder Resend, Gratis-Tarif) | Der eingebaute Mailversand von Supabase schickt laut Doku nur an Team-Mitglieder des Projekts und ist stark gedrosselt. Vor Phase 1 prüfen.                                              |
-| 3   | `land`, `geburtsjahr` in `members` | Eigene Tabelle `profiles`                                 | Wer in zwei Gruppen ist, gibt sie nur einmal an.                                                                                                                                         |
-| 4   | Archiv „wandert automatisch“       | Archiv = Abfrage `ends_at < now()`                        | Ohne Job, ohne verschobene Daten.                                                                                                                                                        |
-| 5   | nur `ends_at_unsicher`             | Zusätzlich `unsichere_felder[]`                           | Das Formular soll jedes unsichere Feld gelb markieren können, nicht nur das Enddatum.                                                                                                    |
-| 6   | –                                  | Tabellen `reminders_sent`, `extraction_log`               | Doppelte Push-Nachrichten verhindern; 50-pro-Tag-Limit und Kosten zählen.                                                                                                                |
-| 7   | iOS-Kurzbefehl öffnet `/neu`       | Kurzbefehl öffnet **Safari**, nicht die PWA               | iOS kann keine Links an Home-Bildschirm-Apps übergeben. Deshalb einmal zusätzlich in Safari anmelden. Alternative: „Link kopieren“ und in der PWA auf „Einfügen“ tippen (Clipboard API). |
+| #   | Konzept                            | Plan                                                                                                     | Grund                                                                                                                                                                                             |
+| --- | ---------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Login per Magic Link               | E-Mail mit **6-stelligem Code** (Link bleibt drin)                                                       | Eine iPhone-PWA auf dem Home-Bildschirm hat eigenen Speicher; ein Klick auf den Link meldet nur Safari an, nicht die App. Den Code tippt man direkt in der App ein.                               |
+| 2   | Supabase-Mails                     | **Eigener SMTP-Dienst** (Brevo oder Resend, Gratis-Tarif)                                                | Der eingebaute Mailversand von Supabase schickt laut Doku nur an Team-Mitglieder des Projekts und ist stark gedrosselt. Vor Phase 1 prüfen.                                                       |
+| 3   | `land`, `geburtsjahr` in `members` | Eigene Tabelle `profiles`                                                                                | Wer in zwei Gruppen ist, gibt sie nur einmal an.                                                                                                                                                  |
+| 4   | Archiv „wandert automatisch“       | Archiv = Abfrage `ends_at < now()`                                                                       | Ohne Job, ohne verschobene Daten.                                                                                                                                                                 |
+| 5   | nur `ends_at_unsicher`             | Zusätzlich `unsichere_felder[]`                                                                          | Das Formular soll jedes unsichere Feld gelb markieren können, nicht nur das Enddatum.                                                                                                             |
+| 6   | –                                  | Tabellen `reminders_sent`, `extraction_log`                                                              | Doppelte Push-Nachrichten verhindern; 50-pro-Tag-Limit und Kosten zählen.                                                                                                                         |
+| 7   | iOS-Kurzbefehl öffnet `/neu`       | **Kein Kurzbefehl.** Auf dem iPhone Screenshots wählen und den Link per „Einfügen“ holen (Clipboard API) | Ein Kurzbefehl öffnet Safari, nicht die Home-Bildschirm-App, und die hat einen eigenen Speicher (zweite Anmeldung). Instagram lässt außerdem keinen Text kopieren; Screenshots sind der Hauptweg. |
+| 8   | `share_target` per GET mit Text    | **POST mit Dateien** an `/teilen`, angenommen vom Service Worker                                         | Nur so lassen sich auf Android auch Screenshots aus der Galerie teilen. Fehlt der Service Worker, leitet ein kleiner Cloudflare-Worker zu `/neu` weiter.                                          |
 
 ---
 
@@ -60,7 +61,7 @@ flowchart LR
 
 ### Ablauf „Gewinnspiel eintragen“
 
-1. `/neu?url=…` (aus dem Teilen-Menü, dem iOS-Kurzbefehl oder per Einfügen). Der Client liest den Shortcode aus der URL und prüft per Abfrage, ob er in der Gruppe schon existiert. Wenn ja, erscheint der vorhandene Eintrag, und die KI wird nicht aufgerufen.
+1. `/neu` mit Link aus dem Teilen-Menü (Android, auch mit Screenshots), per „Einfügen“ oder aus `?url=…`. Screenshots kommen aus dem Teilen-Menü oder aus der Bildauswahl. Der Client liest den Shortcode aus der URL und prüft per Abfrage, ob er in der Gruppe schon existiert. Wenn ja, erscheint der vorhandene Eintrag, und die KI wird nicht aufgerufen.
 2. Der Nutzer fügt optional Beschreibungstext ein und wählt bis zu 3 Screenshots. Der Client verkleinert sie auf maximal 1568 px Kantenlänge (JPEG, Qualität 0,8).
 3. `POST /functions/v1/extract` mit `{url, text, images[]}` und dem JWT des Nutzers.
 4. Die Function prüft das JWT und das Tageslimit (50 Einträge in `extraction_log` heute, Europe/Berlin). Dann ruft sie Claude auf (Details in Abschnitt 5), protokolliert die Token und gibt JSON zurück. Screenshots werden nirgends gespeichert.
@@ -114,7 +115,7 @@ InstaWin/
 │     ├─ neu/                          Eintragen (?url=, ?text=)
 │     ├─ g/[id]/                       Detail und Bearbeiten
 │     ├─ archiv/
-│     └─ einstellungen/                Profil, Push, Gruppe, Anleitung iOS-Kurzbefehl
+│     └─ einstellungen/                Profil, Push, Gruppe, Installieren und Teilen
 ├─ static/  manifest.webmanifest, icons/
 ├─ supabase/
 │  ├─ config.jsonc, seed.sql, templates/login-code.html
@@ -174,7 +175,7 @@ InstaWin/
 
 ### Edge Function `extract`
 
-- Eingabe: `{ url: string, text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
+- Eingabe: `{ url?: string (fehlt, wenn nur Screenshots geteilt wurden), text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
 - Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ende` (deutsche Ortszeit `YYYY-MM-DDTHH:MM` oder null), `ende_unsicher`, `regionen` (DE/AT/CH/EU/weltweit/US; nichts genannt = leere Liste), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`. Das Schema für Claude ist bewusst locker; `normalisiere()` prüft danach streng (echtes Datum, nur http(s)-Links, Alter 0–99, Längen wie in der Datenbank) und markiert verworfene Felder als unsicher.
 - Aufruf (`extract/handler.ts`, SDK `@anthropic-ai/sdk` 1.14.0 fest in `functions/deno.json`):
   ```ts
@@ -215,19 +216,19 @@ InstaWin/
 
 ## 6. Phasen
 
-| Phase                   | Inhalt                                                                                                                                                                                                   | Ergebnis                                                                                 | Zeit      |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------- |
-| **0 Fundament**         | SvelteKit-Gerüst (Svelte 5, TS strict, Tailwind 4, adapter-static, ESLint, Prettier, Vitest), `supabase init`, `deno.json` mit Import-Map, Subpath-Import `#shared`, `.env.example`, CI-Workflow, README | `pnpm build`, `pnpm check` und `pnpm test` laufen grün                                   | 0,5 Abend |
-| **1 Daten & Anmeldung** | Migrationen 0001–0004, Seed, pgTAP-Tests für RLS, Login mit E-Mail-Code, Profil-Trigger, Gruppe anlegen, Beitreten per `/join/[code]` oder Code-Eingabe, Profilseite (Land, Geburtsjahr)                 | Zwei Testnutzer sehen nur die Daten ihrer eigenen Gruppe                                 | 1 Abend   |
-| **2 Liste & Echtzeit**  | Liste nach „endet bald“, Archiv, Filter, Status-Schalter pro Person, Detailseite mit Bearbeiten und Löschen, Realtime-Store, Countdown-Anzeige in Europe/Berlin                                          | Ein Eintrag von Gerät A erscheint ohne Neuladen auf Gerät B                              | 1 Abend   |
-| **3 KI-Extraktion**     | `_shared`-Schema und Parser, Function `extract`, `/neu` mit Dublettenprüfung, Screenshot-Verkleinerung, vorausgefülltes Formular mit gelben Feldern und Warnungen, Tageslimit                            | Link plus Screenshot ergibt ein korrekt vorausgefülltes Formular                         | 1 Abend   |
-| **4 Teilen & PWA**      | Manifest mit `share_target` (GET `/neu`, Parameter title/text/url), Service Worker mit Offline-Liste, Installationshinweise, „Einfügen“-Knopf, iOS-Kurzbefehl mit Anleitung                              | Auf Android über das Teilen-Menü von Instagram, auf dem iPhone per Kurzbefehl eintragbar | 0,5 Abend |
-| **5 Erinnerungen**      | VAPID-Schlüssel, Push-Abo in den Einstellungen (Klick nötig für iOS), Push-Handler im Service Worker, Function `send-reminders`, pg_cron-Job                                                             | Test-Gewinnspiel mit Ende in 23 h löst eine Push-Nachricht aus                           | 1 Abend   |
-| **6 Live gehen**        | Supabase-Projekt Frankfurt, Secrets, SMTP, Cloudflare Pages, Claude-Ausgabenlimit, Smoke-Test auf echtem iPhone und Android, Freunde einladen                                                            | Gruppe nutzt die App                                                                     | 0,5 Abend |
+| Phase                   | Inhalt                                                                                                                                                                                                   | Ergebnis                                                                                  | Zeit      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------- |
+| **0 Fundament**         | SvelteKit-Gerüst (Svelte 5, TS strict, Tailwind 4, adapter-static, ESLint, Prettier, Vitest), `supabase init`, `deno.json` mit Import-Map, Subpath-Import `#shared`, `.env.example`, CI-Workflow, README | `pnpm build`, `pnpm check` und `pnpm test` laufen grün                                    | 0,5 Abend |
+| **1 Daten & Anmeldung** | Migrationen 0001–0004, Seed, pgTAP-Tests für RLS, Login mit E-Mail-Code, Profil-Trigger, Gruppe anlegen, Beitreten per `/join/[code]` oder Code-Eingabe, Profilseite (Land, Geburtsjahr)                 | Zwei Testnutzer sehen nur die Daten ihrer eigenen Gruppe                                  | 1 Abend   |
+| **2 Liste & Echtzeit**  | Liste nach „endet bald“, Archiv, Filter, Status-Schalter pro Person, Detailseite mit Bearbeiten und Löschen, Realtime-Store, Countdown-Anzeige in Europe/Berlin                                          | Ein Eintrag von Gerät A erscheint ohne Neuladen auf Gerät B                               | 1 Abend   |
+| **3 KI-Extraktion**     | `_shared`-Schema und Parser, Function `extract`, `/neu` mit Dublettenprüfung, Screenshot-Verkleinerung, vorausgefülltes Formular mit gelben Feldern und Warnungen, Tageslimit                            | Link plus Screenshot ergibt ein korrekt vorausgefülltes Formular                          | 1 Abend   |
+| **4 Teilen & PWA**      | Manifest mit `share_target` (POST `/teilen` mit Screenshots), Service Worker mit Offline-Liste, Installationshinweise, „Einfügen“-Knopf, KI auch ohne Link                                               | Auf Android über das Teilen-Menü eintragbar, auf dem iPhone per Screenshot und „Einfügen“ | 0,5 Abend |
+| **5 Erinnerungen**      | VAPID-Schlüssel, Push-Abo in den Einstellungen (Klick nötig für iOS), Push-Handler im Service Worker, Function `send-reminders`, pg_cron-Job                                                             | Test-Gewinnspiel mit Ende in 23 h löst eine Push-Nachricht aus                            | 1 Abend   |
+| **6 Live gehen**        | Supabase-Projekt Frankfurt, Secrets, SMTP, Cloudflare Pages, Claude-Ausgabenlimit, Smoke-Test auf echtem iPhone und Android, Freunde einladen                                                            | Gruppe nutzt die App                                                                      | 0,5 Abend |
 
 **Ausblick (nicht Teil des MVP):** 2027 Watchlist über Business Discovery (Tabellen `watchlist`, `suggestions`, Eingang mit Vorschlägen), Teilnahmebedingungen automatisch auslesen, Gewinn-Statistik. Bei öffentlichem Start: Melden und Moderation, Impressum und Datenschutzerklärung, Meta App Review, optional Capacitor-Hülle.
 
-### Stand der Umsetzung (2.12.2026)
+### Stand der Umsetzung (3.12.2026)
 
 - **Phase 0 fertig:** Gerüst mit dem offiziellen `sv`-CLI (SvelteKit 3.4, Svelte 5.60, Vite 8, Tailwind 4.3, Vitest 5, ESLint 10, Prettier 3), Supabase CLI 3.5 und Deno 2.9 als Dev-Abhängigkeiten, CI-Workflow mit zwei Jobs (App, Datenbank), README.
 - **Phase 1 fertig:** 4 Migrationen, Testdaten, 24 pgTAP-Tests, Login per Code, Gruppe gründen, Beitreten per Link oder Code, Profil, Mitgliederliste, Gruppe verlassen. Typen sind aus dem lokalen Schema generiert (`pnpm db:types`).
@@ -246,6 +247,17 @@ InstaWin/
   - Formular: Pflichtfelder sind mit * markiert. Beim Speichern mit Fehlern springt die Seite zum ersten fehlerhaften Feld, und neben dem Knopf steht, was fehlt.
 - **Abweichungen Phase 3:** Ende als deutsche Ortszeit statt ISO-Zeitstempel (passt direkt ins Formular, Umrechnung wie bei der Handeingabe); `max_tokens` 8000 statt 4000; Region „unbekannt“ gibt es für die KI nicht (nichts genannt = leer); Tageslimit als SQL-Funktion statt Zählung im Code.
 - **Tests Phase 3:** 51 Unit-Tests (neu: `normalisiere()`, Formular aus KI-Ergebnis), 9 Deno-Tests der Function mit nachgebautem Claude (CORS, Anmeldung, Eingabeprüfung, Tageslimit vor dem Aufruf, Anfrage-Parameter, Ablehnung, Schemafehler, Überlastung), 41 pgTAP-Tests (neu: Tagesgrenze um Mitternacht deutscher Zeit, Rechte auf `extractions_today()` und `extraction_log`). Dazu ein Ende-zu-Ende-Test im Browser mit der echten Function und einem Claude-Nachbau.
+- **Phase 4 fertig:**
+  - Installierbar: `static/manifest.webmanifest` (Name, Icons inkl. maskable, Kurzbefehl „Eintragen“), Apple-Touch-Icon und Meta-Tags in `app.html`.
+  - Service Worker (`src/service-worker/`): App-Dateien aus dem Cache dieser Version, Seiten aus dem Netz (nach 4 s oder ohne Netz aus dem Cache), Supabase nie aus dem Cache. Eine neue Version übernimmt sofort; offene Apps laden beim nächsten Seitenwechsel ganz neu (`updated` in `+layout.svelte`).
+  - Teilen (Android): `share_target` POST mit `title`, `text`, `url` und Dateien `bilder` an `/teilen`. Der Service Worker legt alles kurz im Cache `radar-geteilt` ab und leitet zu `/neu?geteilt=<id>`; die Seite übernimmt Link, Text und bis zu 3 Screenshots und räumt den Cache auf. `cloudflare/worker.js` fängt `/teilen` ab, wenn der Service Worker fehlt.
+  - „Einfügen“ neben dem Link-Feld liest die Zwischenablage, nimmt nur Instagram-Links und bereinigt sie.
+  - KI ohne Link: `url` ist in der Function optional („Link zum Post: nicht angegeben.“). Danach erinnert `/neu` daran, den Link einzufügen; ohne Link lässt sich weiterhin nicht speichern.
+  - Offline-Liste: Gruppen, laufende Gewinnspiele (ohne Post-Text) und Profil liegen nach jedem Laden im localStorage (`radar.stand.*`, je Person, beim Abmelden gelöscht). Ohne Netz startet die App mit diesem Stand und zeigt „Offline“ mit Uhrzeit, bei einem Funkloch „Keine Verbindung“ mit „Erneut versuchen“. Ist das Zugriffstoken abgelaufen, bleibt man offline trotzdem angemeldet; mit Netz erneuert Supabase das Token.
+  - Installationshinweise: auf der Liste (wegklickbar) und in den Einstellungen; Android mit eigenem Knopf (`beforeinstallprompt`) oder Hinweis aufs Chrome-Menü, iPhone mit Anleitung „Zum Home-Bildschirm“ und Hinweis auf die neue Anmeldung, im Instagram-Browser der Hinweis, die Seite in Safari/Chrome zu öffnen. Die Einstellungen erklären, wie Gewinnspiele auf Android und iPhone in die App kommen.
+- **Abweichungen Phase 4:** kein iOS-Kurzbefehl (siehe Abschnitt 1, Zeile 7); `share_target` per POST mit Dateien statt GET (Zeile 8); der Cloudflare-Worker hat jetzt eigenen Code, aber nur für `/teilen` (`run_worker_first`); SvelteKit 3 erwartet den Service Worker als Ordner mit eigener `tsconfig.json`, `pnpm check` prüft ihn mit `tsc`.
+- **Nachtrag aus dem Test von Phase 4:** Die Stores lesen beim Laden ihren eigenen Zustand (Offline-Stand). Ohne `untrack` im Layout hat das Gruppen und Profil endlos neu geladen; der Browser-Test zählt jetzt die Abfragen pro Seitenaufruf.
+- **Tests Phase 4:** 71 Unit-Tests (neu: Aufbereiten geteilter Inhalte, Offline-Stand je Person, Netzfehler je Browser, Geräteerkennung), 11 Deno-Tests (neu: KI nur mit Screenshots, ohne Link), 53 pgTAP-Tests. Browser-Test mit 38 Prüfungen: Manifest und Installierbarkeit (Chrome meldet keine Hindernisse), Service Worker aktiv, Teilen mit Link und 2 Screenshots, Teilen nur mit Screenshots und KI ohne Link, „Einfügen“ mit und ohne Instagram-Link, mehr als 3 Bilder, Fehlerfälle, Funkloch mit „Erneut versuchen“, Neuladen offline, offline mit abgelaufenem Token (Liste nach 0,1 s), wieder online (Token erneuert, Speichern geht), iPhone-, Android- und Instagram-Browser-Hinweise, keine Ladeschleife. Die Tests der Phasen 1–3 laufen unverändert durch (8 + 24 + 23 + 9 Prüfungen).
 
 ---
 
@@ -266,4 +278,4 @@ InstaWin/
 
 - Playwright mit zwei Browser-Kontexten: Login per Code (aus Mailpit gelesen), Gruppe anlegen und beitreten, `/neu?url=…` mit gemocktem `extract`, Eintrag erscheint live im zweiten Kontext.
 - Qualität der Extraktion: 15–20 echte, anonymisierte Gewinnspieltexte als Fixtures; `pnpm eval:extract` vergleicht Enddatum, Regionen und Aufgaben mit den Sollwerten. Kostet nur ein paar Cent.
-- Vor dem Start einmal von Hand auf echtem iPhone (Home-Bildschirm, Push, Kurzbefehl) und Android (Teilen-Menü, Push) testen.
+- Vor dem Start einmal von Hand auf echtem iPhone (Home-Bildschirm, Push, Screenshots und „Einfügen“) und Android (Teilen-Menü, Push) testen.

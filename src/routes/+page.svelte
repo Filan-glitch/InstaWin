@@ -4,10 +4,12 @@
 	import { errorMessage } from '#lib/errors.ts';
 	import { giveaways } from '#lib/giveaways.svelte.ts';
 	import { groups } from '#lib/groups.svelte.ts';
+	import { installation } from '#lib/installation.svelte.ts';
 	import { STANDARD_FILTER, sichtbareListe, zaehleNachStatus, type ListFilter } from '#lib/list.ts';
 	import { profile } from '#lib/profile.svelte.ts';
 	import FilterBar from '#lib/components/FilterBar.svelte';
 	import GiveawayCard from '#lib/components/GiveawayCard.svelte';
+	import InstallHinweis from '#lib/components/InstallHinweis.svelte';
 
 	const FILTER_KEY = 'radar.filter';
 
@@ -147,6 +149,10 @@
 			</div>
 			<a class="btn-primary shrink-0" href={resolve('/neu')}>＋ Eintragen</a>
 		</header>
+
+		{#if installation.sinnvoll && !installation.ausgeblendet}
+			<InstallHinweis schliessbar />
+		{/if}
 
 		{#if !giveaways.loaded}
 			<p class="py-16 text-center text-stone-500" role="status">Lädt …</p>

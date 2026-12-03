@@ -8,8 +8,10 @@
 		"src",
 		"supabase/functions/_shared",
 		"scripts",
+		"cloudflare",
 		"vite.config.ts",
 		"prettier.config.js",
 		"eslint.config.js"
-	]
+	],
+	"exclude": ["src/service-worker"]
 }
