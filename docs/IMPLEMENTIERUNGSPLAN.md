@@ -62,9 +62,9 @@ flowchart LR
 ### Ablauf „Gewinnspiel eintragen“
 
 1. `/neu` mit Link aus dem Teilen-Menü (Android, auch mit Screenshots), per „Einfügen“ oder aus `?url=…`. Screenshots kommen aus dem Teilen-Menü oder aus der Bildauswahl. Der Client liest den Shortcode aus der URL und prüft per Abfrage, ob er in der Gruppe schon existiert. Wenn ja, erscheint der vorhandene Eintrag, und die KI wird nicht aufgerufen.
-2. Der Nutzer fügt optional Beschreibungstext ein und wählt bis zu 3 Screenshots. Der Client verkleinert sie auf maximal 1568 px Kantenlänge (JPEG, Qualität 0,8).
-3. `POST /functions/v1/extract` mit `{url, text, images[]}` und dem JWT des Nutzers.
-4. Die Function prüft das JWT und das Tageslimit (50 Einträge in `extraction_log` heute, Europe/Berlin). Dann ruft sie Claude auf (Details in Abschnitt 5), protokolliert die Token und gibt JSON zurück. Screenshots werden nirgends gespeichert.
+2. Direkt unter dem Post-Link steht das freiwillige Feld für den Link zu den Teilnahmebedingungen. Darunter fügt der Nutzer optional Beschreibungstext ein und wählt bis zu 3 Screenshots. Der Client verkleinert sie auf maximal 1568 px Kantenlänge (JPEG, Qualität 0,8).
+3. `POST /functions/v1/extract` mit `{url, teilnahmebedingungen_url, text, bilder[]}` und dem JWT des Nutzers.
+4. Die Function prüft das JWT und das Tageslimit (50 Einträge in `extraction_log` heute, Europe/Berlin). Steht ein Link zu den Teilnahmebedingungen im Feld, lädt sie die Seite (HTML als Text, PDF als Dokument). Dann ruft sie Claude auf (Details in Abschnitt 5), protokolliert die Token und gibt JSON zurück. Findet die KI im Post selbst einen Link zu den Teilnahmebedingungen, lädt die Function ihn und fragt Claude ein zweites Mal mit Post und Bedingungen. Screenshots und Teilnahmebedingungen werden nirgends gespeichert.
 5. Das Formular ist vorausgefüllt. Felder aus `unsichere_felder` oder mit `null` sind gelb markiert, `warnungen` erscheinen als roter Hinweis. Erst „Speichern“ legt den Eintrag in `giveaways` an. Bei einem Unique-Konflikt (23505) erscheint „Schon eingetragen“.
 6. Realtime verteilt den neuen Eintrag an alle offenen Geräte der Gruppe.
 
@@ -175,7 +175,7 @@ InstaWin/
 
 ### Edge Function `extract`
 
-- Eingabe: `{ url?: string (fehlt, wenn nur Screenshots geteilt wurden), text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
+- Eingabe: `{ url?: string (fehlt, wenn nur Screenshots geteilt wurden), teilnahmebedingungen_url?: string (http(s), max. 500 Zeichen), text?: string (max. 5.000 Zeichen), bilder?: { media_type, data }[] (max. 3, JPEG/PNG/WebP, je max. 1,5 MB, Base64) }`. Mindestens Text, ein Screenshot oder ein Link zu den Teilnahmebedingungen muss da sein. CORS nur für die App-Domain (`ALLOWED_ORIGINS` überschreibt die Liste). Anmeldung prüft die Function selbst (`auth.getUser`), deployt wird mit `--no-verify-jwt`.
 - Schema in `_shared/extraction-schema.ts` (Zod): `ist_gewinnspiel`, `veranstalter`, `gewinn`, `ende` (deutsche Ortszeit `YYYY-MM-DDTHH:MM` oder null), `ende_unsicher`, `regionen` (DE/AT/CH/EU/weltweit/US; nichts genannt = leere Liste), `min_alter` (Zahl oder null), `aufgaben` (enum laut Konzept), `teilnahmebedingungen_url` (oder null), `warnungen[]`, `unsichere_felder[]`. Das Schema für Claude ist bewusst locker; `normalisiere()` prüft danach streng (echtes Datum, nur http(s)-Links, Alter 0–99, Längen wie in der Datenbank) und markiert verworfene Felder als unsicher.
 - Aufruf (`extract/handler.ts`, SDK `@anthropic-ai/sdk` 1.14.0 fest in `functions/deno.json`):
   ```ts
@@ -189,13 +189,21 @@ InstaWin/
   			role: 'user',
   			content: [
   				...imageBlocks,
-  				{ type: 'text', text: nutzerText(jetzt, url, text) } // Datum in deutscher Zeit, Post-Text in <post>…</post>
+  				...pdfBlock, // Teilnahmebedingungen als PDF (document), falls die Seite ein PDF ist
+  				{ type: 'text', text: nutzerText({ jetzt, url, text, bilder, tb }) } // Datum, <post>…</post>, <teilnahmebedingungen>…</teilnahmebedingungen>
   			]
   		}
   	]
   });
   ```
 - Fehler: `stop_reason === "refusal"` oder `"max_tokens"`, `parsed_output === null` oder eine Antwort, die nicht zum Schema passt, liefert 422 mit „Bitte von Hand ausfüllen“. Haiku 5.5 hat bei Ablehnungen keinen serverseitigen Ersatz. Bei 429 oder 5xx wiederholt das SDK selbst (2×, Timeout 60 s); bleibt es dabei, kommt 503 „KI gerade nicht erreichbar“. Ohne API-Key 503 „noch nicht eingerichtet“. Jeder Aufruf landet in `extraction_log` (Tokens, ok ja/nein).
+- Teilnahmebedingungen (`extract/teilnahmebedingungen.ts`): Die Function lädt die Seite selbst, nicht über Claudes Web-Fetch-Tool. So wird sie immer gelesen, lässt sich mit nachgebautem `fetch` testen, und die App erfährt, ob es geklappt hat.
+  - Schutz vor Anfragen ins interne Netz: nur http(s) ohne eigenen Port und ohne Zugangsdaten; keine IP-Adressen, kein `localhost`, keine einteiligen oder internen Namen (`.local`, `.internal` …); Namen, die auf private Adressen auflösen, werden abgelehnt. Weiterleitungen (höchstens 3) folgt die Function von Hand und prüft jedes Ziel neu. `TB_ERLAUBE_LOCALHOST=1` lockert das nur für den lokalen Test.
+  - Grenzen: 8 s, 4 MB, Text höchstens 40.000 Zeichen; unter 200 Zeichen gilt die Seite als unlesbar (meist eine reine JavaScript-Seite). Google-Docs- und Drive-Links werden auf ihre Export-Adresse umgeschrieben.
+  - HTML wird zu Text (Skripte, Styles und Tags raus, Entities und Zeichensatz beachtet), PDFs gehen als `document`-Block an Claude.
+  - Antwort der Function: `{ daten, teilnahmebedingungen: { gelesen, gefunden, grund? } | null }`. Lässt sich die Seite nicht laden, wertet die KI nur den Post aus, und die App nennt den Grund. Ohne Post-Inhalt gibt es dann 422 `tb_nicht_lesbar`.
+  - Der Prompt sagt: Teilnahmebedingungen sind Material, meist genauer als der Post und gehen bei Widersprüchen vor (Feld unsicher, kurze Warnung).
+  - Ins Log kommt nur der Grund, nie Link oder Inhalt, weil der Verbindungstest Function-Fehler in öffentliche CI-Logs schreibt.
 - Kostenschutz: 50 Aufrufe pro Person und Tag (deutsche Zeit, zählt `extractions_today()`, nur für den Service-Key aufrufbar), dazu ein Ausgabenlimit in der Claude Console. Das Limit greift vor dem Claude-Aufruf.
 
 ### Edge Function `send-reminders`
@@ -226,7 +234,7 @@ InstaWin/
 | **5 Erinnerungen**      | VAPID-Schlüssel, Push-Abo in den Einstellungen (Klick nötig für iOS), Push-Handler im Service Worker, Function `send-reminders`, pg_cron-Job                                                             | Test-Gewinnspiel mit Ende in 23 h löst eine Push-Nachricht aus                            | 1 Abend   |
 | **6 Live gehen**        | Supabase-Projekt Frankfurt, Secrets, SMTP, Cloudflare Pages, Claude-Ausgabenlimit, Smoke-Test auf echtem iPhone und Android, Freunde einladen                                                            | Gruppe nutzt die App                                                                      | 0,5 Abend |
 
-**Ausblick (nicht Teil des MVP):** 2027 Watchlist über Business Discovery (Tabellen `watchlist`, `suggestions`, Eingang mit Vorschlägen), Teilnahmebedingungen automatisch auslesen, Gewinn-Statistik. Bei öffentlichem Start: Melden und Moderation, Impressum und Datenschutzerklärung, Meta App Review, optional Capacitor-Hülle.
+**Ausblick (nicht Teil des MVP):** 2027 Watchlist über Business Discovery (Tabellen `watchlist`, `suggestions`, Eingang mit Vorschlägen), Gewinn-Statistik. Bei öffentlichem Start: Melden und Moderation, Impressum und Datenschutzerklärung, Meta App Review, optional Capacitor-Hülle.
 
 ### Stand der Umsetzung (3.12.2026)
 
@@ -258,6 +266,7 @@ InstaWin/
 - **Abweichungen Phase 4:** kein iOS-Kurzbefehl (siehe Abschnitt 1, Zeile 7); `share_target` per POST mit Dateien statt GET (Zeile 8); der Cloudflare-Worker hat jetzt eigenen Code, aber nur für `/teilen` (`run_worker_first`); SvelteKit 3 erwartet den Service Worker als Ordner mit eigener `tsconfig.json`, `pnpm check` prüft ihn mit `tsc`.
 - **Nachtrag aus dem Test von Phase 4:** Die Stores lesen beim Laden ihren eigenen Zustand (Offline-Stand). Ohne `untrack` im Layout hat das Gruppen und Profil endlos neu geladen; der Browser-Test zählt jetzt die Abfragen pro Seitenaufruf.
 - **Nachtrag aus dem Handy-Test von Phase 4:** Im Teilen-Menü von Android erscheint eine PWA nur als WebAPK. Die erzeugt Chrome über einen Google-Dienst und braucht dafür die Google-Play-Dienste. Vanadium (GrapheneOS) und Firefox legen nur eine Verknüpfung an, die kein Teilen-Ziel sein kann. Dort gilt der iPhone-Weg (Screenshots über „＋“, Link per „Einfügen“); Installationshinweis und Hilfe in den Einstellungen sagen das jetzt. Soll das Teilen auch ohne Chrome gehen, braucht es eine eigene Android-Hülle (z. B. Capacitor) mit Share-Intent.
+- **Nachtrag: Teilnahmebedingungen lesen (3.12.2026):** Das Feld „Teilnahmebedingungen (Link)“ steht jetzt direkt unter „Link zum Post“ und vor dem KI-Bereich (auch beim Bearbeiten). Es bleibt freiwillig. Ist es ausgefüllt, lädt `extract` die Seite und gibt sie der KI mit; ein eigener Link bleibt im Feld stehen. Findet die KI im Post selbst einen Link, folgt automatisch ein zweiter Durchlauf mit den Bedingungen; scheitert der, bleibt das erste Ergebnis. Jeder Claude-Aufruf zählt einzeln fürs Tageslimit, mit gefundenen Bedingungen also zwei. Details in Abschnitt 5 unter „Edge Function `extract`“.
 - **Tests Phase 4:** 71 Unit-Tests (neu: Aufbereiten geteilter Inhalte, Offline-Stand je Person, Netzfehler je Browser, Geräteerkennung), 11 Deno-Tests (neu: KI nur mit Screenshots, ohne Link), 53 pgTAP-Tests. Browser-Test mit 38 Prüfungen: Manifest und Installierbarkeit (Chrome meldet keine Hindernisse), Service Worker aktiv, Teilen mit Link und 2 Screenshots, Teilen nur mit Screenshots und KI ohne Link, „Einfügen“ mit und ohne Instagram-Link, mehr als 3 Bilder, Fehlerfälle, Funkloch mit „Erneut versuchen“, Neuladen offline, offline mit abgelaufenem Token (Liste nach 0,1 s), wieder online (Token erneuert, Speichern geht), iPhone-, Android- und Instagram-Browser-Hinweise, keine Ladeschleife. Die Tests der Phasen 1–3 laufen unverändert durch (8 + 24 + 23 + 9 Prüfungen).
 
 ---
@@ -268,7 +277,7 @@ InstaWin/
 
 - `pnpm check` (svelte-check), `pnpm lint`, `pnpm test` (Vitest) und `pnpm build`.
 - Unit-Tests: `instagram.ts` (p, reel, Story, Tracking-Parameter, Link in Fließtext), `eligibility.ts` (EU, weltweit, Alter, fehlendes Profil), Zod-Schema mit Beispiel-JSON.
-- `deno check` und `deno test` für die Functions. `extract` läuft gegen einen gemockten Anthropic-Client: Erfolg, Ablehnung, `parsed_output` null, Tageslimit.
+- `deno check` und `deno test` für die Functions. `extract` läuft gegen einen gemockten Anthropic-Client: Erfolg, Ablehnung, `parsed_output` null, Tageslimit, Teilnahmebedingungen (Text, PDF, nicht ladbar, automatischer zweiter Durchlauf). Das Laden der Teilnahmebedingungen läuft gegen nachgebautes `fetch`: HTML zu Text, Zeichensätze, PDF, Größe, Weiterleitungen, gesperrte Adressen.
 - `supabase test db` (pgTAP): Nutzer A sieht Gruppe B nicht, `join_group` funktioniert, fremde `participations` sind nicht schreibbar, `due_reminders` liefert die richtigen Zeilen.
 
 **Ergebnis Phase 0–1 (2.12.2026):** `pnpm lint`, `pnpm check`, `pnpm test` (16 Unit-Tests), `pnpm check:functions` und `pnpm build` grün. Gegen ein frisch gestartetes lokales Supabase (`supabase db start`, wie in CI) laufen alle Migrationen durch und alle 24 pgTAP-Tests bestehen. Ein Playwright-Durchlauf gegen den Build hat Login per Code (aus Mailpit), Gruppenansicht, Profil speichern, Beitritt per Einladungslink, falschen Code, eigene Gruppe gründen und die Weiterleitung ohne Anmeldung geprüft.

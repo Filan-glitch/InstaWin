@@ -170,6 +170,15 @@ describe('KI-Ergebnis im Formular', () => {
 		}
 	});
 
+	it('behält einen selbst eingetragenen Link zu den Teilnahmebedingungen', () => {
+		const tb = 'https://marke.example/tb';
+		const vonKi = { ...extraktion, teilnahmebedingungen_url: 'https://marke.example/tb/' };
+		expect(werteAusExtraktion(vonKi, url, ` ${tb} `).teilnahmebedingungen).toBe(tb);
+		expect(werteAusExtraktion(vonKi, url, '  ').teilnahmebedingungen).toBe(
+			'https://marke.example/tb/'
+		);
+	});
+
 	it('markiert unsichere und leere Pflichtangaben, aber kein fehlendes Mindestalter', () => {
 		expect(markierungAus(extraktion)).toEqual({ minAlter: true });
 		expect(

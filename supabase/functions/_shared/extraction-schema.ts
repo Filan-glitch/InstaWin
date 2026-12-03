@@ -75,6 +75,20 @@ export interface Extraktion {
 	unsichere_felder: UnsicheresFeld[];
 }
 
+/** Ob die Edge Function die Teilnahmebedingungen lesen konnte. */
+export type TbStatus =
+	| {
+			gelesen: true;
+			/** Der Link kam aus dem Post, nicht vom Nutzer. */
+			gefunden: boolean;
+	  }
+	| {
+			gelesen: false;
+			gefunden: boolean;
+			/** Kurz und kleingeschrieben, z. B. „die Seite ist nicht erreichbar“. */
+			grund: string;
+	  };
+
 const ENDE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 
 function text(value: string | null, max: number): string | null {
@@ -97,7 +111,8 @@ function gueltigesEnde(value: string | null): string | null {
 	return passt ? m[0] : null;
 }
 
-function gueltigeUrl(value: string | null): string | null {
+/** Vollständiger http(s)-Link mit höchstens 500 Zeichen, sonst `null`. */
+export function gueltigeUrl(value: string | null | undefined): string | null {
 	const t = value?.trim();
 	if (!t || t.length > 500) return null;
 	try {

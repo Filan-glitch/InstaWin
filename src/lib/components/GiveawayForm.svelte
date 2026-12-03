@@ -21,6 +21,8 @@
 		nebenLink?: Snippet;
 		/** Platz unter dem Link-Feld, z. B. für den Hinweis „schon eingetragen“. */
 		nachLink?: Snippet;
+		/** Platz unter dem Feld für die Teilnahmebedingungen, z. B. für „Mit KI ausfüllen“. */
+		nachTb?: Snippet;
 		/** Weitere Knöpfe neben „Speichern“. */
 		aktionen?: Snippet;
 	}
@@ -34,6 +36,7 @@
 		markiert = $bindable({}),
 		nebenLink,
 		nachLink,
+		nachTb,
 		aktionen
 	}: Props = $props();
 
@@ -109,6 +112,31 @@
 		{#if fehler.url}<p id="url-fehler" class="field-error">{fehler.url}</p>{/if}
 		{@render nachLink?.()}
 	</div>
+
+	<div
+		class:pruefen={markiert.teilnahmebedingungen}
+		oninput={() => geprueft('teilnahmebedingungen')}
+	>
+		<label class="label" for="tb">
+			Teilnahmebedingungen (Link) {@render pruefen('teilnahmebedingungen')}
+		</label>
+		<input
+			id="tb"
+			class="input"
+			type="url"
+			inputmode="url"
+			placeholder="https://…"
+			autocomplete="off"
+			aria-invalid={!!fehler.teilnahmebedingungen}
+			aria-describedby={fehler.teilnahmebedingungen ? 'tb-fehler' : undefined}
+			bind:value={werte.teilnahmebedingungen}
+		/>
+		{#if fehler.teilnahmebedingungen}
+			<p id="tb-fehler" class="field-error">{fehler.teilnahmebedingungen}</p>
+		{/if}
+	</div>
+
+	{@render nachTb?.()}
 
 	<div class:pruefen={markiert.gewinn} oninput={() => geprueft('gewinn')}>
 		<label class="label" for="gewinn">
@@ -213,27 +241,6 @@
 			{/each}
 		</div>
 	</fieldset>
-
-	<div
-		class:pruefen={markiert.teilnahmebedingungen}
-		oninput={() => geprueft('teilnahmebedingungen')}
-	>
-		<label class="label" for="tb">
-			Teilnahmebedingungen (Link) {@render pruefen('teilnahmebedingungen')}
-		</label>
-		<input
-			id="tb"
-			class="input"
-			type="url"
-			inputmode="url"
-			placeholder="https://…"
-			aria-invalid={!!fehler.teilnahmebedingungen}
-			bind:value={werte.teilnahmebedingungen}
-		/>
-		{#if fehler.teilnahmebedingungen}
-			<p class="field-error">{fehler.teilnahmebedingungen}</p>
-		{/if}
-	</div>
 
 	<div>
 		<label class="label" for="warnungen">Hinweise und Warnungen (eine pro Zeile)</label>

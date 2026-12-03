@@ -71,8 +71,15 @@ const FELD_VON: Record<UnsicheresFeld, keyof FormWerte> = {
 	teilnahmebedingungen_url: 'teilnahmebedingungen'
 };
 
-/** Übernimmt das Ergebnis der KI ins Formular. Der Link bleibt, wie er ist. */
-export function werteAusExtraktion(e: Extraktion, url: string): FormWerte {
+/**
+ * Übernimmt das Ergebnis der KI ins Formular. Der Link zum Post bleibt, wie er ist, ebenso ein
+ * selbst eingetragener Link zu den Teilnahmebedingungen.
+ */
+export function werteAusExtraktion(
+	e: Extraktion,
+	url: string,
+	teilnahmebedingungen = ''
+): FormWerte {
 	return {
 		url,
 		veranstalter: e.veranstalter ?? '',
@@ -82,7 +89,7 @@ export function werteAusExtraktion(e: Extraktion, url: string): FormWerte {
 		regionen: e.regionen,
 		minAlter: e.min_alter == null ? '' : String(e.min_alter),
 		aufgaben: e.aufgaben,
-		teilnahmebedingungen: e.teilnahmebedingungen_url ?? '',
+		teilnahmebedingungen: teilnahmebedingungen.trim() || (e.teilnahmebedingungen_url ?? ''),
 		warnungen: e.warnungen.join('\n')
 	};
 }

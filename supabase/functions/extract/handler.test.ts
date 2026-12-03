@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import Anthropic from '@anthropic-ai/sdk';
 import type { GiveawayExtraction } from '../_shared/extraction-schema.ts';
+import type { TbErgebnis } from './teilnahmebedingungen.ts';
 import {
 	createHandler,
 	TAGESLIMIT,
@@ -35,21 +36,27 @@ type Antwort = {
 function setup(
 	opts: {
 		antwort?: Antwort | (() => never);
+		/** Weitere Antworten für den zweiten Durchlauf. */
+		danach?: Array<Antwort | (() => never)>;
 		aufrufe?: number;
 		ohneClaude?: boolean;
+		tb?: Record<string, TbErgebnis>;
 	} = {}
 ) {
 	const aufrufe: unknown[] = [];
+	const geladen: string[] = [];
 	const protokoll: ProtokollEintrag[] = [];
 	const antwort = opts.antwort ?? {
 		stop_reason: 'end_turn',
 		parsed_output: ROH,
 		usage: { input_tokens: 1200, output_tokens: 300 }
 	};
+	const antworten = [antwort, ...(opts.danach ?? [])];
 	const claude = {
 		messages: {
 			parse(params: unknown) {
 				aufrufe.push(params);
+				const antwort = antworten[Math.min(aufrufe.length, antworten.length) - 1];
 				if (typeof antwort !== 'function') return Promise.resolve(antwort);
 				try {
 					antwort();
@@ -68,9 +75,13 @@ function setup(
 		protokolliere: (eintrag) => {
 			protokoll.push(eintrag);
 			return Promise.resolve();
+		},
+		ladeTb: (url) => {
+			geladen.push(url);
+			return Promise.resolve(opts.tb?.[url] ?? { fehler: 'die Seite ist nicht erreichbar' });
 		}
 	};
-	return { handle: createHandler(deps), aufrufe, protokoll };
+	return { handle: createHandler(deps), aufrufe, protokoll, geladen };
 }
 
 function anfrage(body: unknown, token = 'gut', origin = ORIGIN): Request {
@@ -79,6 +90,16 @@ function anfrage(body: unknown, token = 'gut', origin = ORIGIN): Request {
 		headers: { authorization: `Bearer ${token}`, origin, 'content-type': 'application/json' },
 		body: typeof body === 'string' ? body : JSON.stringify(body)
 	});
+}
+
+const TB_URL = 'https://marke.example/teilnahmebedingungen';
+const TB_TEXT =
+	'Teilnahmeschluss ist der 20.12.2026 um 18:00 Uhr. Teilnahme ab 18 mit Wohnsitz in DE.';
+
+function nachricht(aufruf: unknown) {
+	const params = aufruf as Anthropic.MessageCreateParams;
+	const inhalt = params.messages[0].content as Anthropic.ContentBlockParam[];
+	return { inhalt, text: (inhalt.at(-1) as Anthropic.TextBlockParam).text };
 }
 
 const GUELTIG = {
@@ -118,7 +139,10 @@ Deno.test('Ungültige Eingaben werden abgelehnt', async () => {
 		[{ url: GUELTIG.url, text: 'x'.repeat(5001) }, 'eingabe'],
 		[{ ...GUELTIG, bilder: Array(4).fill(GUELTIG.bilder[0]) }, 'eingabe'],
 		[{ ...GUELTIG, bilder: [{ media_type: 'image/gif', data: 'aGFsbG8=' }] }, 'eingabe'],
-		[{ ...GUELTIG, bilder: [{ media_type: 'image/jpeg', data: 'kein base64!' }] }, 'eingabe']
+		[{ ...GUELTIG, bilder: [{ media_type: 'image/jpeg', data: 'kein base64!' }] }, 'eingabe'],
+		[{ ...GUELTIG, teilnahmebedingungen_url: 'javascript:alert(1)' }, 'eingabe'],
+		[{ ...GUELTIG, teilnahmebedingungen_url: 'siehe Website' }, 'eingabe'],
+		[{ url: GUELTIG.url, teilnahmebedingungen_url: '   ' }, 'kein_inhalt']
 	];
 	for (const [body, code] of faelle) {
 		const res = await handle(anfrage(body));
@@ -128,13 +152,14 @@ Deno.test('Ungültige Eingaben werden abgelehnt', async () => {
 	assert.equal(aufrufe.length, 0);
 });
 
-Deno.test('Tageslimit greift vor dem Claude-Aufruf', async () => {
-	const { handle, aufrufe, protokoll } = setup({ aufrufe: TAGESLIMIT });
-	const res = await handle(anfrage(GUELTIG));
+Deno.test('Tageslimit greift vor dem Claude-Aufruf und vor dem Laden der TB', async () => {
+	const { handle, aufrufe, protokoll, geladen } = setup({ aufrufe: TAGESLIMIT });
+	const res = await handle(anfrage({ ...GUELTIG, teilnahmebedingungen_url: TB_URL }));
 	assert.equal(res.status, 429);
 	assert.equal((await res.json()).code, 'limit');
 	assert.equal(aufrufe.length, 0);
 	assert.equal(protokoll.length, 0);
+	assert.equal(geladen.length, 0);
 });
 
 Deno.test('Ohne API-Key: 503 mit Hinweis auf Handeingabe', async () => {
@@ -308,4 +333,178 @@ Deno.test('Überlastung oder Verbindungsfehler: 503, ungültige Anfrage: 500', a
 	const res = await ungueltig.handle(anfrage(GUELTIG));
 	assert.equal(res.status, 500);
 	assert.equal((await res.json()).code, 'intern');
+});
+
+Deno.test('Eigene TB als Text: in der Nachricht, eigener Link bleibt', async () => {
+	const { handle, aufrufe, geladen, protokoll } = setup({
+		tb: { [TB_URL]: { art: 'text', text: TB_TEXT } }
+	});
+	const res = await handle(anfrage({ ...GUELTIG, teilnahmebedingungen_url: ` ${TB_URL} ` }));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, { gelesen: true, gefunden: false });
+	assert.equal(body.daten.teilnahmebedingungen_url, TB_URL);
+	// „Link in Bio“ der KI macht das Feld sonst unsicher; der eigene Link ist es nicht.
+	assert.deepEqual(body.daten.unsichere_felder, []);
+	assert.deepEqual(geladen, [TB_URL]);
+	assert.equal(aufrufe.length, 1);
+	assert.equal(protokoll.length, 1);
+	const { inhalt, text } = nachricht(aufrufe[0]);
+	assert.deepEqual(
+		inhalt.map((b) => b.type),
+		['image', 'text']
+	);
+	assert.ok(
+		text.includes(
+			`Teilnahmebedingungen von ${TB_URL}:\n<teilnahmebedingungen>\n${TB_TEXT}\n</teilnahmebedingungen>`
+		)
+	);
+	assert.ok(text.indexOf('<post>') < text.indexOf('<teilnahmebedingungen>'));
+});
+
+Deno.test('Eigene TB als PDF: Dokument nach den Bildern', async () => {
+	const { handle, aufrufe } = setup({ tb: { [TB_URL]: { art: 'pdf', base64: 'JVBERi0xLjc=' } } });
+	const res = await handle(anfrage({ ...GUELTIG, teilnahmebedingungen_url: TB_URL }));
+	assert.equal(res.status, 200);
+	const { inhalt, text } = nachricht(aufrufe[0]);
+	assert.deepEqual(
+		inhalt.map((b) => b.type),
+		['image', 'document', 'text']
+	);
+	const dokument = inhalt[1] as Anthropic.DocumentBlockParam;
+	assert.deepEqual(dokument.source, {
+		type: 'base64',
+		media_type: 'application/pdf',
+		data: 'JVBERi0xLjc='
+	});
+	assert.match(
+		text,
+		/Die Teilnahmebedingungen von https:\/\/marke\.example\/teilnahmebedingungen liegen als PDF bei\./
+	);
+});
+
+Deno.test('Eigene TB nicht ladbar: Post wird trotzdem ausgewertet', async () => {
+	const { handle, aufrufe } = setup({
+		tb: { [TB_URL]: { fehler: 'die Seite antwortet mit Fehler 404' } }
+	});
+	const res = await handle(anfrage({ ...GUELTIG, teilnahmebedingungen_url: TB_URL }));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, {
+		gelesen: false,
+		gefunden: false,
+		grund: 'die Seite antwortet mit Fehler 404'
+	});
+	assert.equal(body.daten.teilnahmebedingungen_url, TB_URL);
+	assert.equal(aufrufe.length, 1);
+	assert.ok(!nachricht(aufrufe[0]).text.includes('<teilnahmebedingungen>'));
+});
+
+Deno.test('Nur Post-Link und TB, ohne Text und Screenshots', async () => {
+	const gut = setup({ tb: { [TB_URL]: { art: 'text', text: TB_TEXT } } });
+	const res = await gut.handle(anfrage({ url: GUELTIG.url, teilnahmebedingungen_url: TB_URL }));
+	assert.equal(res.status, 200);
+	assert.match(
+		nachricht(gut.aufrufe[0]).text,
+		/weder Text noch Screenshots, nur die Teilnahmebedingungen/
+	);
+
+	const schlecht = setup();
+	const fehler = await schlecht.handle(
+		anfrage({ url: GUELTIG.url, teilnahmebedingungen_url: TB_URL })
+	);
+	assert.equal(fehler.status, 422);
+	const body = await fehler.json();
+	assert.equal(body.code, 'tb_nicht_lesbar');
+	assert.match(body.fehler, /\(die Seite ist nicht erreichbar\)/);
+	assert.equal(schlecht.aufrufe.length, 0);
+});
+
+const MIT_TB: GiveawayExtraction = { ...ROH, teilnahmebedingungen_url: TB_URL };
+const NACH_TB: GiveawayExtraction = {
+	...ROH,
+	ende: '2026-12-20T18:00',
+	teilnahmebedingungen_url: TB_URL,
+	warnungen: ['Post und Teilnahmebedingungen nennen verschiedene Enddaten'],
+	unsichere_felder: ['ende']
+};
+const usage = { input_tokens: 1000, output_tokens: 200 };
+
+Deno.test('TB-Link im Post gefunden: laden und zweiter Durchlauf mit TB', async () => {
+	const { handle, aufrufe, protokoll, geladen } = setup({
+		antwort: { stop_reason: 'end_turn', parsed_output: MIT_TB, usage },
+		danach: [{ stop_reason: 'end_turn', parsed_output: NACH_TB, usage }],
+		tb: { [TB_URL]: { art: 'text', text: TB_TEXT } }
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, { gelesen: true, gefunden: true });
+	assert.equal(body.daten.ende, '2026-12-20T18:00');
+	assert.equal(body.daten.teilnahmebedingungen_url, TB_URL);
+	assert.deepEqual(body.daten.warnungen, [
+		'Post und Teilnahmebedingungen nennen verschiedene Enddaten'
+	]);
+	assert.deepEqual(geladen, [TB_URL]);
+	assert.equal(aufrufe.length, 2);
+	assert.ok(!nachricht(aufrufe[0]).text.includes('<teilnahmebedingungen>'));
+	assert.ok(nachricht(aufrufe[1]).text.includes(TB_TEXT));
+	// Beide Aufrufe zählen fürs Tageslimit.
+	assert.deepEqual(
+		protokoll.map((p) => p.ok),
+		[true, true]
+	);
+});
+
+Deno.test('Gefundene TB nicht ladbar: erstes Ergebnis mit Grund', async () => {
+	const { handle, aufrufe } = setup({
+		antwort: { stop_reason: 'end_turn', parsed_output: MIT_TB, usage }
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, {
+		gelesen: false,
+		gefunden: true,
+		grund: 'die Seite ist nicht erreichbar'
+	});
+	assert.equal(body.daten.ende, '2026-12-24T23:59');
+	assert.equal(aufrufe.length, 1);
+});
+
+Deno.test('Zweiter Durchlauf scheitert: erstes Ergebnis bleibt', async () => {
+	const { handle, protokoll } = setup({
+		antwort: { stop_reason: 'end_turn', parsed_output: MIT_TB, usage },
+		danach: [
+			() => {
+				throw new Anthropic.APIConnectionError({ message: 'offline' });
+			}
+		],
+		tb: { [TB_URL]: { art: 'text', text: TB_TEXT } }
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.equal(body.daten.ende, '2026-12-24T23:59');
+	assert.equal(body.teilnahmebedingungen.gelesen, false);
+	assert.match(body.teilnahmebedingungen.grund, /KI/);
+	assert.deepEqual(
+		protokoll.map((p) => p.ok),
+		[true, false]
+	);
+});
+
+Deno.test('Instagram-Links gelten nicht als Teilnahmebedingungen zum Laden', async () => {
+	const { handle, geladen, aufrufe } = setup({
+		antwort: {
+			stop_reason: 'end_turn',
+			parsed_output: { ...ROH, teilnahmebedingungen_url: 'https://www.instagram.com/marke/' },
+			usage
+		}
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	assert.equal((await res.json()).teilnahmebedingungen, null);
+	assert.equal(geladen.length, 0);
+	assert.equal(aufrufe.length, 1);
 });
