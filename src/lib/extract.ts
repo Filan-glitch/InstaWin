@@ -4,7 +4,8 @@ import type { Extraktion } from '#shared/extraction-schema.ts';
 import { supabase } from './supabase';
 
 export interface ExtractAnfrage {
-	url: string;
+	/** Fehlt, wenn nur Screenshots da sind; der Link kommt dann vor dem Speichern dazu. */
+	url?: string;
 	text?: string;
 	bilder?: Array<{ media_type: string; data: string }>;
 }

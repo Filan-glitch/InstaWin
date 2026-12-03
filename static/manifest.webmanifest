@@ -1,0 +1,49 @@
+{
+	"id": "/",
+	"name": "Gewinnspiel-Radar",
+	"short_name": "Radar",
+	"description": "Instagram-Gewinnspiele gemeinsam im Freundeskreis sammeln.",
+	"lang": "de",
+	"dir": "ltr",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"orientation": "portrait",
+	"background_color": "#fafaf9",
+	"theme_color": "#be123c",
+	"categories": ["lifestyle", "social"],
+	"icons": [
+		{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{
+			"src": "/icons/maskable-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "maskable"
+		}
+	],
+	"shortcuts": [
+		{
+			"name": "Gewinnspiel eintragen",
+			"short_name": "Eintragen",
+			"url": "/neu",
+			"icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+		}
+	],
+	"share_target": {
+		"action": "/teilen",
+		"method": "POST",
+		"enctype": "multipart/form-data",
+		"params": {
+			"title": "title",
+			"text": "text",
+			"url": "url",
+			"files": [
+				{
+					"name": "bilder",
+					"accept": ["image/*", ".jpg", ".jpeg", ".png", ".webp"]
+				}
+			]
+		}
+	}
+}

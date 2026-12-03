@@ -1078,6 +1078,76 @@ async function checkWebsite(site, strict) {
 			'fail',
 			`${expectedHost || 'Supabase-Adresse'} nicht im App-Code gefunden (${info}, ${versuche} Versuch${versuche > 1 ? 'e' : ''})`
 		);
+
+	await checkPwa(base, home.text, strict);
+}
+
+/**
+ * Installierbare App: Manifest mit Teilen-Ziel, Icons, Service Worker und die Weiterleitung von
+ * /teilen, falls der Service Worker im Browser fehlt (cloudflare/worker.js).
+ * @param {string} base
+ * @param {string} startseite HTML der Startseite
+ * @param {boolean} strict
+ */
+async function checkPwa(base, startseite, strict) {
+	// Vor dem ersten Deploy von Phase 4 fehlt das alles noch: dann nur Warnungen.
+	const schwer = strict ? 'fail' : 'warn';
+
+	const manifest = await http(`${base}/manifest.webmanifest`);
+	const m = manifest.json;
+	if (manifest.status !== 200 || !m) {
+		report('Website', 'App-Manifest', schwer, `/manifest.webmanifest: HTTP ${manifest.status}`);
+	} else {
+		const fehlt = [];
+		if (!startseite.includes('rel="manifest"')) fehlt.push('Link in der Startseite');
+		if (m.display !== 'standalone') fehlt.push('display standalone');
+		if (m.share_target?.action !== '/teilen' || m.share_target?.method !== 'POST')
+			fehlt.push('share_target POST /teilen');
+		const icons = Array.isArray(m.icons) ? m.icons : [];
+		const kaputt = [];
+		for (const icon of icons) {
+			const res = await fetch(new URL(icon.src, `${base}/`), {
+				signal: AbortSignal.timeout(20_000)
+			});
+			if (!res.ok || !res.headers.get('content-type')?.startsWith('image/')) kaputt.push(icon.src);
+		}
+		if (icons.length < 2) fehlt.push('Icons');
+		if (kaputt.length) fehlt.push(`Icons nicht abrufbar: ${kaputt.join(', ')}`);
+		if (fehlt.length)
+			report('Website', 'App-Manifest', 'fail', `Fehlt oder falsch: ${fehlt.join('; ')}`);
+		else
+			report(
+				'Website',
+				'App-Manifest',
+				'ok',
+				`${m.name}, ${icons.length} Icons, Teilen-Ziel ${m.share_target.action}`
+			);
+	}
+
+	const sw = await http(`${base}/service-worker.js`);
+	if (sw.status === 200 && sw.text.includes('radar-app-') && sw.text.includes('/teilen'))
+		report('Website', 'Service Worker', 'ok', 'Offline-Cache und Teilen-Ziel vorhanden');
+	else report('Website', 'Service Worker', schwer, `/service-worker.js: HTTP ${sw.status}`);
+
+	// Ohne Service Worker landet das Geteilte bei Cloudflare; dort soll es nach /neu weitergehen.
+	const form = new FormData();
+	form.set('text', 'Verbindungstest');
+	const teilen = await fetch(`${base}/teilen`, {
+		method: 'POST',
+		body: form,
+		redirect: 'manual',
+		signal: AbortSignal.timeout(20_000)
+	});
+	const ziel = teilen.headers.get('location') ?? '';
+	if (teilen.status === 303 && ziel.endsWith('/neu?geteilt=fehler'))
+		report('Website', 'Teilen ohne Service Worker', 'ok', 'POST /teilen leitet zu /neu weiter');
+	else
+		report(
+			'Website',
+			'Teilen ohne Service Worker',
+			schwer,
+			`POST /teilen liefert HTTP ${teilen.status}${ziel ? ` → ${ziel}` : ''} (cloudflare/worker.js deployt?)`
+		);
 }
 
 /**

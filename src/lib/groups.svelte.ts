@@ -1,3 +1,4 @@
+import { erinnere, istNetzfehler, merke } from './offline';
 import { supabase, type Tables } from './supabase';
 
 export type Group = Pick<Tables<'groups'>, 'id' | 'name' | 'invite_code' | 'created_at'>;
@@ -33,6 +34,15 @@ class GroupsState {
 
 	async load(userId: string) {
 		this.#userId = userId;
+		if (!this.loaded) {
+			// Sofort den letzten Stand zeigen; die Abfrage unten bringt ihn auf den neuesten Stand.
+			const stand = erinnere<Membership[]>('gruppen', userId);
+			if (stand) {
+				this.list = stand.daten;
+				this.currentId ??= readStoredGroup();
+				this.loaded = true;
+			}
+		}
 		const { data, error } = await supabase
 			.from('members')
 			.select('role, joined_at, group:groups(id, name, invite_code, created_at)')
@@ -40,7 +50,8 @@ class GroupsState {
 			.order('joined_at');
 		if (this.#userId !== userId) return; // Inzwischen abgemeldet oder Konto gewechselt.
 		if (error) {
-			this.error = error;
+			// Ohne Netz zählt der letzte Stand; ein Fehler vom Server wird immer gemeldet.
+			if (!(this.loaded && istNetzfehler(error))) this.error = error;
 			this.loaded = true;
 			return;
 		}
@@ -48,6 +59,7 @@ class GroupsState {
 		this.list = data.flatMap((m) => (m.group ? [{ ...m.group, role: m.role }] : []));
 		this.currentId ??= readStoredGroup();
 		this.loaded = true;
+		merke('gruppen', userId, $state.snapshot(this.list));
 	}
 
 	reset() {

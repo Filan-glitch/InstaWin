@@ -17,6 +17,8 @@
 		onsubmit: () => void;
 		/** Felder, die die KI unsicher oder gar nicht ausgefüllt hat. Bearbeiten nimmt die Markierung weg. */
 		markiert?: Markierung;
+		/** Platz neben dem Link-Feld, z. B. für „Einfügen“. */
+		nebenLink?: Snippet;
 		/** Platz unter dem Link-Feld, z. B. für den Hinweis „schon eingetragen“. */
 		nachLink?: Snippet;
 		/** Weitere Knöpfe neben „Speichern“. */
@@ -30,6 +32,7 @@
 		submitLabel,
 		onsubmit,
 		markiert = $bindable({}),
+		nebenLink,
 		nachLink,
 		aktionen
 	}: Props = $props();
@@ -88,18 +91,21 @@
 
 	<div>
 		<label class="label" for="url">Link zum Post {@render pflicht()}</label>
-		<input
-			id="url"
-			class="input"
-			type="url"
-			inputmode="url"
-			autocomplete="off"
-			placeholder="https://www.instagram.com/p/…"
-			aria-required="true"
-			aria-invalid={!!fehler.url}
-			aria-describedby={fehler.url ? 'url-fehler' : undefined}
-			bind:value={werte.url}
-		/>
+		<div class="flex gap-2">
+			<input
+				id="url"
+				class="input min-w-0 flex-1"
+				type="url"
+				inputmode="url"
+				autocomplete="off"
+				placeholder="https://www.instagram.com/p/…"
+				aria-required="true"
+				aria-invalid={!!fehler.url}
+				aria-describedby={fehler.url ? 'url-fehler' : undefined}
+				bind:value={werte.url}
+			/>
+			{@render nebenLink?.()}
+		</div>
 		{#if fehler.url}<p id="url-fehler" class="field-error">{fehler.url}</p>{/if}
 		{@render nachLink?.()}
 	</div>

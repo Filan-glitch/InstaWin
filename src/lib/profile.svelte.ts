@@ -1,3 +1,4 @@
+import { erinnere, istNetzfehler, merke } from './offline';
 import { supabase, type Tables } from './supabase';
 
 export type Profil = Pick<Tables<'profiles'>, 'display_name' | 'land' | 'geburtsjahr'>;
@@ -11,14 +12,18 @@ class ProfileState {
 
 	async load(userId: string) {
 		this.#userId = userId;
+		this.profil ??= erinnere<Profil>('profil', userId)?.daten ?? null;
 		const { data, error } = await supabase
 			.from('profiles')
 			.select('display_name, land, geburtsjahr')
 			.eq('user_id', userId)
 			.single();
 		if (this.#userId !== userId) return;
-		this.error = error;
-		if (data) this.profil = data;
+		this.error = error && this.profil && istNetzfehler(error) ? null : error;
+		if (data) {
+			this.profil = data;
+			merke('profil', userId, data);
+		}
 	}
 
 	async save(changes: Profil) {
@@ -32,6 +37,7 @@ class ProfileState {
 			.single();
 		if (error) throw error;
 		this.profil = data;
+		merke('profil', userId, data);
 	}
 
 	reset() {

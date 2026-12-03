@@ -15,4 +15,7 @@ export const supabase = createClient<Database>(
 	}
 );
 
+/** Hier legt supabase-js die Sitzung ab (Standardname, siehe createClient). */
+export const AUTH_STORAGE_KEY = `sb-${new URL(PUBLIC_SUPABASE_URL).hostname.split('.')[0]}-auth-token`;
+
 export type { Database, Tables, TablesInsert, TablesUpdate } from './database.types';

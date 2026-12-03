@@ -1,6 +1,6 @@
 # Gewinnspiel-Radar (InstaWin)
 
-Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Link teilen, eine KI liest Enddatum, Region und Aufgaben aus, und alle sehen dieselbe Liste in Echtzeit.
+Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Teilen-Menü, Link oder Screenshot eintragen, eine KI liest Enddatum, Region und Aufgaben aus, und alle sehen dieselbe Liste in Echtzeit.
 
 - Konzept: [Gewinnspiel-Radar – Techstack & Architektur](https://claude.ai/artifact/1fdzezhwDb9Fd58GrPujGb)
 - Bauplan: [docs/IMPLEMENTIERUNGSPLAN.md](docs/IMPLEMENTIERUNGSPLAN.md)
@@ -13,7 +13,7 @@ Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Link teilen, eine KI
 | 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil |
 | 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv           |
 | 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text und Screenshots  |
-| 4 Teilen & PWA      | offen                                                                   |
+| 4 Teilen & PWA      | fertig: installierbar, Teilen-Menü (Android), Einfügen, Offline-Liste   |
 | 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)    |
 | 6 Live gehen        | offen                                                                   |
 
@@ -45,6 +45,8 @@ pnpm dev
 
 **Anmelden:** Mit `alice@example.com` oder `bob@example.com` (Testdaten, Gruppe „Adventsrunde“, Code `ADVENT2026`) oder jeder anderen Adresse. Die Mail mit dem 6-stelligen Code landet lokal in Mailpit: http://127.0.0.1:54324.
 
+**App und Teilen lokal:** Der Service Worker läuft nur im Build, nicht mit `pnpm dev`. Zum Ausprobieren `pnpm build` und `pnpm preview` (http://localhost:4173). Chrome zeigt dann „App installieren“, und unter DevTools → Application lassen sich Manifest, Service Worker, Cache und Offline-Modus prüfen. Teilen lässt sich ohne Handy nachstellen, indem man ein Formular mit `multipart/form-data` per POST an `/teilen` schickt (Felder `title`, `text`, `url`, Dateien `bilder`).
+
 **KI lokal:** Die Edge Function `extract` braucht einen API-Key. Dafür `supabase/functions/.env` mit `ANTHROPIC_API_KEY=…` anlegen (steht in `.gitignore`) und `pnpm exec supabase functions serve` starten. Ohne Key meldet die App „KI noch nicht eingerichtet“, und man füllt von Hand aus. Die Tests (`pnpm check:functions`) brauchen keinen Key; sie ersetzen Claude durch einen Nachbau.
 
 ## Skripte
@@ -53,7 +55,7 @@ pnpm dev
 | ---------------------- | ---------------------------------------------------- |
 | `pnpm dev`             | Entwicklungsserver                                   |
 | `pnpm build`           | Statischer Build nach `build/`                       |
-| `pnpm check`           | Typprüfung (svelte-check)                            |
+| `pnpm check`           | Typprüfung (svelte-check und Service Worker)         |
 | `pnpm lint`            | Prettier und ESLint                                  |
 | `pnpm test`            | Unit-Tests (Vitest)                                  |
 | `pnpm check:functions` | Deno-Typprüfung, Lint und Tests der Edge Functions   |
@@ -69,6 +71,9 @@ src/
   env.ts                 Öffentliche Umgebungsvariablen ($app/env/public)
   lib/                   Supabase-Client, Auth- und Gruppen-State, Filter-Logik
   routes/                Seiten: /, /neu, /g/[id], /archiv, /login, /join/[code], /einstellungen
+  service-worker/        Offline-Cache und Teilen-Ziel (POST /teilen), eigene tsconfig
+static/                  manifest.webmanifest, App-Icons (PNG aus den SVGs in static/icons)
+cloudflare/worker.js     Antwort auf /teilen, falls der Service Worker im Browser fehlt
 supabase/
   config.jsonc           Lokale Supabase-Konfiguration
   migrations/            Schema, RLS, RPCs, Realtime und Cron
@@ -94,11 +99,11 @@ Push/Merge auf main → GitHub Actions „CI“
       1. supabase db push           Migrationen in die Produktion
       2. supabase functions deploy  Edge Function `extract` (serverseitig gebündelt)
       3. pnpm build                 mit den Variablen aus GitHub
-      4. wrangler deploy            Cloudflare Worker „instawin“ (nur statische Dateien, wrangler.jsonc)
+      4. wrangler deploy            Cloudflare Worker „instawin“ (statische Dateien, wrangler.jsonc)
       5. Verbindungstest            Datenbank, KI-Function, Cloudflare und Website prüfen
 ```
 
-Das Frontend ist ein Cloudflare Worker ohne eigenen Code: Er liefert den Ordner `build/` aus und beantwortet unbekannte Pfade wie `/login` mit `index.html` (`not_found_handling: single-page-application`). Cloudflare baut nicht selbst aus Git; das macht nur GitHub Actions, damit nichts ungetestet live geht und die Datenbank immer zuerst aktualisiert wird.
+Das Frontend ist ein Cloudflare Worker, der den Ordner `build/` ausliefert und unbekannte Pfade wie `/login` mit `index.html` beantwortet (`not_found_handling: single-page-application`). Eigener Code (`cloudflare/worker.js`) läuft nur für `/teilen`: Normalerweise nimmt der Service Worker im Browser das Geteilte an; fehlt er, leitet der Worker zu `/neu` mit der Bitte, noch einmal zu teilen, statt eine leere Fehlerseite (405) zu zeigen. Cloudflare baut nicht selbst aus Git; das macht nur GitHub Actions, damit nichts ungetestet live geht und die Datenbank immer zuerst aktualisiert wird.
 
 Migrationen werden trotzdem so geschrieben, dass zuerst nur erweitert wird (neue Spalten und Tabellen vor dem Code, der sie nutzt; Löschen erst in einem späteren Deploy). Geöffnete Apps laufen ja noch mit dem alten Code weiter.
 
@@ -114,7 +119,7 @@ Der Workflow **Verbindungstest** (Actions → Verbindungstest → Run workflow) 
 - Mail: Testmail über Supabase und Resend an `delivered@resend.dev` (der Testnutzer wird danach gelöscht)
 - KI: Secret `ANTHROPIC_API_KEY` vorhanden (nur der Name, nie der Wert), Function `extract` veröffentlicht, JWT-Prüfung aus, CORS für die App-Adresse, Ablehnung ohne Anmeldung
 - Cloudflare: API-Token, Workers-Rechte, Worker vorhanden, keine zusätzlichen Git-Builds
-- Website: Startseite, Unterseiten (SPA-Fallback), richtige Supabase-Adresse im ausgelieferten Code
+- Website: Startseite, Unterseiten (SPA-Fallback), richtige Supabase-Adresse im ausgelieferten Code, App-Manifest mit Teilen-Ziel und abrufbaren Icons, Service Worker, Weiterleitung von `POST /teilen`
 
 Das Skript dahinter ist `scripts/verbindungen.mjs`. Es gibt keine Geheimnisse aus. Nur die Website lässt sich auch lokal prüfen:
 

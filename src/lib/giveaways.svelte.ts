@@ -4,12 +4,19 @@ import {
 	type RealtimeChannel,
 	type RealtimePostgresChangesPayload
 } from '@supabase/supabase-js';
+import { erinnere, istNetzfehler, merke } from './offline';
 import { supabase, type Tables, type TablesInsert, type TablesUpdate } from './supabase';
 import type { Giveaway, Status } from './list';
 
 type Participation = Tables<'participations'>;
 export type GiveawayInput = Omit<TablesInsert<'giveaways'>, 'group_id' | 'id' | 'created_by'>;
 export type GiveawayChanges = Omit<TablesUpdate<'giveaways'>, 'group_id' | 'id' | 'created_by'>;
+
+/** Was offline im Gerät liegt: die Liste ohne Post-Texte (spart Platz) und die eigenen Status. */
+interface ListenStand {
+	items: Giveaway[];
+	status: Record<string, Status>;
+}
 
 export interface Teilnahme {
 	user_id: string;
@@ -31,14 +38,18 @@ class GiveawaysState {
 	live = $state(false);
 	/** IDs, die während der Sitzung gelöscht wurden, damit offene Detailseiten das merken. */
 	geloescht = $state<Record<string, true>>({});
+	/** Zeitpunkt des gezeigten Stands, wenn er nicht frisch vom Server kommt (offline), sonst `null`. */
+	stand = $state<number | null>(null);
+	/** Das letzte Laden scheiterte am Netz (offline oder Funkloch). */
+	netzfehler = $state(false);
 
 	#groupId: string | null = null;
 	#userId: string | null = null;
 	#channel: RealtimeChannel | null = null;
 	#lastSync = 0;
 	#onVisible = () => {
-		if (document.visibilityState === 'visible' && Date.now() - this.#lastSync > NEU_LADEN_NACH_MS)
-			void this.refresh();
+		if (document.visibilityState === 'hidden') this.#merke();
+		else if (Date.now() - this.#lastSync > NEU_LADEN_NACH_MS) void this.refresh();
 	};
 
 	statusVon = (id: string): Status => this.status[id] ?? 'offen';
@@ -49,9 +60,26 @@ class GiveawaysState {
 		this.stop();
 		this.#groupId = groupId;
 		this.#userId = userId;
+		const gespeichert = erinnere<ListenStand>(`liste.${groupId}`, userId);
+		if (gespeichert) {
+			this.items = gespeichert.daten.items;
+			this.status = gespeichert.daten.status;
+			this.stand = gespeichert.zeit;
+			this.loaded = true;
+		}
 		this.#subscribe(groupId, userId);
 		document.addEventListener('visibilitychange', this.#onVisible);
 		void this.refresh();
+	}
+
+	/** Aktuellen Stand im Gerät ablegen, z. B. wenn die App in den Hintergrund geht. */
+	#merke() {
+		if (!this.#groupId || !this.#userId || !this.loaded || this.stand !== null) return;
+		const stand: ListenStand = {
+			items: $state.snapshot(this.items).map((g) => ({ ...g, rohtext: null })),
+			status: $state.snapshot(this.status)
+		};
+		merke(`liste.${this.#groupId}`, this.#userId, stand, this.#lastSync || Date.now());
 	}
 
 	stop() {
@@ -65,6 +93,8 @@ class GiveawaysState {
 		this.loaded = false;
 		this.error = null;
 		this.live = false;
+		this.stand = null;
+		this.netzfehler = false;
 	}
 
 	/** Lädt laufende Gewinnspiele und alle eigenen Status der Gruppe neu. */
@@ -88,11 +118,21 @@ class GiveawaysState {
 				.eq('giveaway.group_id', groupId)
 		]);
 		if (this.#groupId !== groupId) return; // Inzwischen Gruppe gewechselt.
-		this.error = giveaways.error ?? participations.error;
+		const error = giveaways.error ?? participations.error;
 		if (giveaways.data && participations.data) {
 			this.items = giveaways.data;
 			this.status = Object.fromEntries(participations.data.map((p) => [p.giveaway_id, p.status]));
 			this.#lastSync = Date.now();
+			this.stand = null;
+			this.netzfehler = false;
+			this.error = null;
+			this.#merke();
+		} else if (this.loaded && istNetzfehler(error)) {
+			// Ohne Netz bleibt der letzte Stand sichtbar.
+			this.stand ??= this.#lastSync || Date.now();
+			this.netzfehler = true;
+		} else {
+			this.error = error;
 		}
 		this.loaded = true;
 	}
