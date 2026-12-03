@@ -90,7 +90,7 @@ describe('pruefe', () => {
 			ok: false,
 			fehler: {
 				url: 'Das ist kein Link zu einem Instagram-Post, Reel oder einer Story.',
-				gewinn: 'Was gibt es zu gewinnen?',
+				gewinn: 'Pflichtfeld: Trag kurz ein, was es zu gewinnen gibt.',
 				minAlter: 'Bitte ein Alter zwischen 0 und 99 angeben.',
 				teilnahmebedingungen: 'Bitte einen vollständigen Link (https://…) angeben.'
 			}

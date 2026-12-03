@@ -71,10 +71,28 @@ export type Antwort =
 				| 'nicht_lesbar'
 				| 'nicht_eingerichtet'
 				| 'ki_nicht_erreichbar'
+				| 'ki_konto'
 				| 'intern';
 	  };
 
 const VON_HAND = 'Die KI konnte den Post nicht auslesen. Bitte von Hand ausfüllen.';
+
+/**
+ * Liegt es am Claude-Konto (API-Key, Guthaben, Ausgabenlimit) und nicht an der Anfrage?
+ * Anthropic meldet fehlendes Guthaben teils als 400 `invalid_request_error`, deshalb zählt auch der Text.
+ */
+function istKontoproblem(err: InstanceType<typeof Anthropic.APIError>): boolean {
+	if (err.status === 401 || err.status === 402 || err.status === 403) return true;
+	if (
+		err.type === 'authentication_error' ||
+		err.type === 'permission_error' ||
+		err.type === 'billing_error'
+	) {
+		return true;
+	}
+	if (err.errorCode && /spend_limit|billing/.test(err.errorCode)) return true;
+	return /credit balance|billing|spend limit|spending limit/i.test(err.apiMessage ?? '');
+}
 
 function corsHeaders(origin: string | null, erlaubt: readonly string[]): Headers {
 	const headers = new Headers({
@@ -194,11 +212,27 @@ export function createHandler(deps: Abhaengigkeiten) {
 		} catch (err) {
 			await protokolliere(false);
 			if (err instanceof Anthropic.APIError) {
+				// Die Meldung von Anthropic enthält keine Inhalte aus der Anfrage, nur die Ursache.
+				const grund = (err.apiMessage ?? err.message).replace(/\s+/g, ' ').slice(0, 200);
+				console.error(
+					'extract: Claude-Fehler',
+					err.status,
+					err.type,
+					err.errorCode,
+					grund,
+					err.requestID
+				);
+				if (istKontoproblem(err)) {
+					return antworte(503, {
+						fehler:
+							'Die KI ist gerade nicht nutzbar: Beim Claude-Konto fehlt Guthaben, oder der API-Key stimmt nicht. Bitte von Hand ausfüllen.',
+						code: 'ki_konto'
+					});
+				}
 				const voruebergehend =
 					err instanceof Anthropic.APIConnectionError ||
 					err instanceof Anthropic.RateLimitError ||
 					(err.status ?? 0) >= 500;
-				console.error('extract: Claude-Fehler', err.status, err.type, err.errorCode);
 				return voruebergehend
 					? antworte(503, {
 							fehler:

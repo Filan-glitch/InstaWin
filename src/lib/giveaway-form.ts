@@ -120,7 +120,11 @@ const schema = z.object({
 			return link;
 		}),
 	veranstalter: z.string().trim().max(100, 'Höchstens 100 Zeichen.'),
-	gewinn: z.string().trim().min(1, 'Was gibt es zu gewinnen?').max(300, 'Höchstens 300 Zeichen.'),
+	gewinn: z
+		.string()
+		.trim()
+		.min(1, 'Pflichtfeld: Trag kurz ein, was es zu gewinnen gibt.')
+		.max(300, 'Höchstens 300 Zeichen.'),
 	ende: z
 		.string()
 		.trim()
