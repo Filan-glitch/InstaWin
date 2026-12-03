@@ -5,13 +5,16 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 import {
 	GiveawayExtraction,
+	gueltigeUrl,
 	MAX_POSTTEXT,
 	MAX_SCREENSHOTS,
 	normalisiere,
-	type Extraktion
+	type Extraktion,
+	type TbStatus
 } from '../_shared/extraction-schema.ts';
 import { findInstagramLink } from '../_shared/instagram.ts';
 import { nutzerText, SYSTEM_PROMPT } from './prompt.ts';
+import type { TbErgebnis, TbInhalt } from './teilnahmebedingungen.ts';
 
 export const MODELL = 'claude-haiku-5-5';
 /** Aufrufe pro Person und Tag (deutsche Zeit), auch fehlgeschlagene. */
@@ -22,6 +25,8 @@ export const MAX_BILD_BASE64 = Math.ceil((1.5 * 1024 * 1024 * 4) / 3);
 const Eingabe = z.object({
 	/** Fehlt, wenn nur Screenshots geteilt wurden; der Link kommt dann vor dem Speichern dazu. */
 	url: z.string().max(500).optional(),
+	/** Vom Nutzer eingetragen; die Function lädt die Seite und gibt sie der KI mit. */
+	teilnahmebedingungen_url: z.string().max(500).optional(),
 	text: z.string().max(MAX_POSTTEXT).optional(),
 	bilder: z
 		.array(
@@ -54,12 +59,14 @@ export interface Abhaengigkeiten {
 	nutzerAusToken(token: string): Promise<string | null>;
 	aufrufeHeute(userId: string): Promise<number>;
 	protokolliere(eintrag: ProtokollEintrag): Promise<void>;
+	/** Lädt Teilnahmebedingungen (siehe teilnahmebedingungen.ts). Wirft nicht. */
+	ladeTb(url: string): Promise<TbErgebnis>;
 	jetzt(): Date;
 	erlaubteOrigins: readonly string[];
 }
 
 export type Antwort =
-	| { daten: Extraktion }
+	| { daten: Extraktion; teilnahmebedingungen: TbStatus | null }
 	| {
 			fehler: string;
 			code:
@@ -68,6 +75,7 @@ export type Antwort =
 				| 'eingabe'
 				| 'kein_link'
 				| 'kein_inhalt'
+				| 'tb_nicht_lesbar'
 				| 'limit'
 				| 'nicht_lesbar'
 				| 'nicht_eingerichtet'
@@ -145,8 +153,16 @@ export function createHandler(deps: Abhaengigkeiten) {
 				code: 'kein_link'
 			});
 		}
+		const tbAngegeben = gueltigeUrl(eingabe.teilnahmebedingungen_url);
+		if (eingabe.teilnahmebedingungen_url?.trim() && !tbAngegeben) {
+			return antworte(400, {
+				fehler: 'Der Link zu den Teilnahmebedingungen ist ungültig.',
+				code: 'eingabe'
+			});
+		}
 		const bilder = eingabe.bilder ?? [];
-		if (!eingabe.text?.trim() && bilder.length === 0) {
+		const hatPost = !!eingabe.text?.trim() || bilder.length > 0;
+		if (!hatPost && !tbAngegeben) {
 			return antworte(400, {
 				fehler: 'Füge den Text des Posts ein oder wähle einen Screenshot.',
 				code: 'kein_inhalt'
@@ -159,6 +175,7 @@ export function createHandler(deps: Abhaengigkeiten) {
 				code: 'nicht_eingerichtet'
 			});
 		}
+		const claude = deps.claude;
 
 		if ((await deps.aufrufeHeute(userId)) >= TAGESLIMIT) {
 			return antworte(429, {
@@ -181,74 +198,186 @@ export function createHandler(deps: Abhaengigkeiten) {
 			}
 		};
 
-		try {
-			const antwort = await deps.claude.messages.parse({
-				model: MODELL,
-				max_tokens: 8000,
-				output_config: { effort: 'low', format: zodOutputFormat(GiveawayExtraction) },
-				system: SYSTEM_PROMPT,
-				messages: [
-					{
-						role: 'user',
-						content: [
-							...bilder.map((bild): Anthropic.ImageBlockParam => ({
-								type: 'image',
-								source: { type: 'base64', media_type: bild.media_type, data: bild.data }
-							})),
-							{ type: 'text', text: nutzerText(deps.jetzt(), link?.url ?? null, eingabe.text) }
-						]
-					}
-				]
+		const ladeTb = async (url: string): Promise<TbErgebnis> => {
+			let ergebnis: TbErgebnis;
+			try {
+				ergebnis = await deps.ladeTb(url);
+			} catch {
+				ergebnis = { fehler: 'die Seite ist nicht erreichbar' };
+			}
+			// Nur der Grund, nie Link oder Inhalt: Das Log landet im Verbindungstest.
+			if ('fehler' in ergebnis) {
+				console.warn('extract: Teilnahmebedingungen nicht gelesen:', ergebnis.fehler);
+			}
+			return ergebnis;
+		};
+
+		/** Ein Aufruf bei Claude, mit oder ohne Teilnahmebedingungen. */
+		const durchlauf = async (
+			tb: { url: string; inhalt: TbInhalt } | null
+		): Promise<{ ok: true; daten: Extraktion } | { ok: false; status: number; body: Antwort }> => {
+			const inhalt: Anthropic.ContentBlockParam[] = bilder.map(
+				(bild): Anthropic.ImageBlockParam => ({
+					type: 'image',
+					source: { type: 'base64', media_type: bild.media_type, data: bild.data }
+				})
+			);
+			if (tb?.inhalt.art === 'pdf') {
+				inhalt.push({
+					type: 'document',
+					title: 'Teilnahmebedingungen',
+					source: { type: 'base64', media_type: 'application/pdf', data: tb.inhalt.base64 }
+				});
+			}
+			inhalt.push({
+				type: 'text',
+				text: nutzerText({
+					jetzt: deps.jetzt(),
+					url: link?.url ?? null,
+					text: eingabe.text,
+					bilder: bilder.length,
+					tb: !tb
+						? null
+						: tb.inhalt.art === 'text'
+							? { quelle: tb.url, text: tb.inhalt.text }
+							: { quelle: tb.url, pdf: true }
+				})
 			});
 
-			const ergebnis = antwort.parsed_output;
-			if (antwort.stop_reason === 'refusal' || antwort.stop_reason === 'max_tokens' || !ergebnis) {
-				console.warn('extract: keine Daten', antwort.stop_reason);
-				await protokolliere(false, antwort.usage);
-				return antworte(422, { fehler: VON_HAND, code: 'nicht_lesbar' });
-			}
+			try {
+				const antwort = await claude.messages.parse({
+					model: MODELL,
+					max_tokens: 8000,
+					output_config: { effort: 'low', format: zodOutputFormat(GiveawayExtraction) },
+					system: SYSTEM_PROMPT,
+					messages: [{ role: 'user', content: inhalt }]
+				});
 
-			await protokolliere(true, antwort.usage);
-			return antworte(200, { daten: normalisiere(ergebnis) });
-		} catch (err) {
-			await protokolliere(false);
-			if (err instanceof Anthropic.APIError) {
-				// Die Meldung von Anthropic enthält keine Inhalte aus der Anfrage, nur die Ursache.
-				const grund = (err.apiMessage ?? err.message).replace(/\s+/g, ' ').slice(0, 200);
-				console.error(
-					'extract: Claude-Fehler',
-					err.status,
-					err.type,
-					err.errorCode,
-					grund,
-					err.requestID
-				);
-				if (istKontoproblem(err)) {
-					return antworte(503, {
-						fehler:
-							'Die KI ist gerade nicht nutzbar: Beim Claude-Konto fehlt Guthaben, oder der API-Key stimmt nicht. Bitte von Hand ausfüllen.',
-						code: 'ki_konto'
+				const ergebnis = antwort.parsed_output;
+				if (
+					antwort.stop_reason === 'refusal' ||
+					antwort.stop_reason === 'max_tokens' ||
+					!ergebnis
+				) {
+					console.warn('extract: keine Daten', antwort.stop_reason);
+					await protokolliere(false, antwort.usage);
+					return { ok: false, status: 422, body: { fehler: VON_HAND, code: 'nicht_lesbar' } };
+				}
+
+				await protokolliere(true, antwort.usage);
+				return { ok: true, daten: normalisiere(ergebnis) };
+			} catch (err) {
+				await protokolliere(false);
+				if (err instanceof Anthropic.APIError) {
+					// Die Meldung von Anthropic enthält keine Inhalte aus der Anfrage, nur die Ursache.
+					const grund = (err.apiMessage ?? err.message).replace(/\s+/g, ' ').slice(0, 200);
+					console.error(
+						'extract: Claude-Fehler',
+						err.status,
+						err.type,
+						err.errorCode,
+						grund,
+						err.requestID
+					);
+					if (istKontoproblem(err)) {
+						return {
+							ok: false,
+							status: 503,
+							body: {
+								fehler:
+									'Die KI ist gerade nicht nutzbar: Beim Claude-Konto fehlt Guthaben, oder der API-Key stimmt nicht. Bitte von Hand ausfüllen.',
+								code: 'ki_konto'
+							}
+						};
+					}
+					const voruebergehend =
+						err instanceof Anthropic.APIConnectionError ||
+						err instanceof Anthropic.RateLimitError ||
+						(err.status ?? 0) >= 500;
+					return voruebergehend
+						? {
+								ok: false,
+								status: 503,
+								body: {
+									fehler:
+										'Die KI ist gerade nicht erreichbar. Versuch es gleich noch einmal oder füll von Hand aus.',
+									code: 'ki_nicht_erreichbar'
+								}
+							}
+						: { ok: false, status: 500, body: { fehler: VON_HAND, code: 'intern' } };
+				}
+				if (err instanceof Anthropic.AnthropicError) {
+					// Antwort passte nicht zum Schema (z. B. abgeschnittenes JSON).
+					console.warn('extract: Antwort nicht lesbar', err.message.slice(0, 300));
+					return { ok: false, status: 422, body: { fehler: VON_HAND, code: 'nicht_lesbar' } };
+				}
+				console.error('extract: unerwarteter Fehler', err);
+				return { ok: false, status: 500, body: { fehler: VON_HAND, code: 'intern' } };
+			}
+		};
+
+		// 1. Vom Nutzer angegebene Teilnahmebedingungen gleich mitgeben.
+		let tbStatus: TbStatus | null = null;
+		let tbInhalt: TbInhalt | null = null;
+		if (tbAngegeben) {
+			const geladen = await ladeTb(tbAngegeben);
+			if ('fehler' in geladen) {
+				if (!hatPost) {
+					return antworte(422, {
+						fehler: `Die Teilnahmebedingungen ließen sich nicht lesen (${geladen.fehler}). Wähle Screenshots vom Post oder füll von Hand aus.`,
+						code: 'tb_nicht_lesbar'
 					});
 				}
-				const voruebergehend =
-					err instanceof Anthropic.APIConnectionError ||
-					err instanceof Anthropic.RateLimitError ||
-					(err.status ?? 0) >= 500;
-				return voruebergehend
-					? antworte(503, {
-							fehler:
-								'Die KI ist gerade nicht erreichbar. Versuch es gleich noch einmal oder füll von Hand aus.',
-							code: 'ki_nicht_erreichbar'
-						})
-					: antworte(500, { fehler: VON_HAND, code: 'intern' });
+				tbStatus = { gelesen: false, gefunden: false, grund: geladen.fehler };
+			} else {
+				tbInhalt = geladen;
+				tbStatus = { gelesen: true, gefunden: false };
 			}
-			if (err instanceof Anthropic.AnthropicError) {
-				// Antwort passte nicht zum Schema (z. B. abgeschnittenes JSON).
-				console.warn('extract: Antwort nicht lesbar', err.message.slice(0, 300));
-				return antworte(422, { fehler: VON_HAND, code: 'nicht_lesbar' });
-			}
-			console.error('extract: unerwarteter Fehler', err);
-			return antworte(500, { fehler: VON_HAND, code: 'intern' });
 		}
+
+		const erster = await durchlauf(
+			tbAngegeben && tbInhalt ? { url: tbAngegeben, inhalt: tbInhalt } : null
+		);
+		if (!erster.ok) return antworte(erster.status, erster.body);
+		let daten = erster.daten;
+
+		if (tbAngegeben) {
+			// Der eigene Link bleibt, auch wenn die KI einen anderen oder keinen nennt.
+			daten = {
+				...daten,
+				teilnahmebedingungen_url: tbAngegeben,
+				unsichere_felder: daten.unsichere_felder.filter((f) => f !== 'teilnahmebedingungen_url')
+			};
+		} else if (daten.teilnahmebedingungen_url && !istInstagram(daten.teilnahmebedingungen_url)) {
+			// 2. Link im Post gefunden: laden und die KI ein zweites Mal mit beidem fragen.
+			const gefunden = daten.teilnahmebedingungen_url;
+			const geladen = await ladeTb(gefunden);
+			if ('fehler' in geladen) {
+				tbStatus = { gelesen: false, gefunden: true, grund: geladen.fehler };
+			} else {
+				const zweiter = await durchlauf({ url: gefunden, inhalt: geladen });
+				if (zweiter.ok) {
+					daten = { ...zweiter.daten, teilnahmebedingungen_url: gefunden };
+					tbStatus = { gelesen: true, gefunden: true };
+				} else {
+					// Das erste Ergebnis ist trotzdem brauchbar.
+					tbStatus = {
+						gelesen: false,
+						gefunden: true,
+						grund: 'die KI konnte sie gerade nicht auswerten'
+					};
+				}
+			}
+		}
+
+		return antworte(200, { daten, teilnahmebedingungen: tbStatus });
 	};
+}
+
+function istInstagram(url: string): boolean {
+	try {
+		return /(^|\.)instagram\.com$/.test(new URL(url).hostname);
+	} catch {
+		return true;
+	}
 }

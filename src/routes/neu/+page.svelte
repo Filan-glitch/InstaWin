@@ -3,7 +3,13 @@
 	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { MAX_POSTTEXT, MAX_SCREENSHOTS, type Extraktion } from '#shared/extraction-schema.ts';
+	import {
+		gueltigeUrl,
+		MAX_POSTTEXT,
+		MAX_SCREENSHOTS,
+		type Extraktion,
+		type TbStatus
+	} from '#shared/extraction-schema.ts';
 	import { findInstagramLink } from '#shared/instagram.ts';
 	import { verkleinere, type Screenshot } from '#lib/bilder.ts';
 	import { errorMessage } from '#lib/errors.ts';
@@ -42,12 +48,15 @@
 	let kiLaeuft = $state(false);
 	let kiFehler = $state<string | null>(null);
 	let kiErgebnis = $state<Extraktion | null>(null);
+	let kiTb = $state<TbStatus | null>(null);
 	let teilenHinweis = $state<{ fehler: boolean; text: string } | null>(null);
 	let einfuegenFehler = $state<string | null>(null);
 	const kannEinfuegen = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
 
 	const link = $derived(findInstagramLink(werte.url));
-	const hatInhalt = $derived(posttext.trim().length > 0 || screenshots.length > 0);
+	const tbLink = $derived(gueltigeUrl(werte.teilnahmebedingungen));
+	// Die Teilnahmebedingungen allein reichen der KI auch.
+	const hatInhalt = $derived(posttext.trim().length > 0 || screenshots.length > 0 || !!tbLink);
 
 	// Schon eingetragen? Sobald ein gültiger Link im Feld steht, in der Gruppe nachsehen.
 	const shortcode = $derived(link?.shortcode ?? null);
@@ -173,6 +182,13 @@
 			};
 			return;
 		}
+		if (werte.teilnahmebedingungen.trim() && !tbLink) {
+			fehler = {
+				...fehler,
+				teilnahmebedingungen: 'Bitte einen vollständigen Link (https://…) angeben.'
+			};
+			return;
+		}
 		if (!hatInhalt) {
 			kiFehler = 'Füge den Text des Posts ein oder wähle einen Screenshot.';
 			return;
@@ -181,13 +197,15 @@
 		try {
 			const ergebnis = await liesAus({
 				url: link?.url,
+				teilnahmebedingungen_url: tbLink ?? undefined,
 				text: posttext.trim() || undefined,
 				bilder: screenshots.map(({ media_type, data }) => ({ media_type, data }))
 			});
 			if (ergebnis.ok) {
-				werte = werteAusExtraktion(ergebnis.daten, werte.url);
+				werte = werteAusExtraktion(ergebnis.daten, werte.url, werte.teilnahmebedingungen);
 				markiert = markierungAus(ergebnis.daten);
 				kiErgebnis = ergebnis.daten;
+				kiTb = ergebnis.teilnahmebedingungen;
 				fehler = {};
 			} else {
 				kiFehler = ergebnis.fehler;
@@ -274,115 +292,136 @@
 								Ansehen
 							</a>
 						</p>
-					{:else}
-						<section
-							class="mt-4 flex flex-col gap-3 rounded-xl border border-dashed border-stone-300 p-3 dark:border-stone-700"
-							aria-labelledby="ki-titel"
-						>
-							<div>
-								<h2 id="ki-titel" class="font-semibold">Mit KI ausfüllen</h2>
-								<p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-									Mach Screenshots vom Post und von der Beschreibung (vorher auf „mehr“ tippen) und
-									wähle sie hier aus. Kopierten Text kannst du auch einfügen. Beides geht zur
-									Auswertung an Claude (Anthropic); Screenshots werden nicht gespeichert.
-								</p>
-							</div>
+					{/if}
+				{/snippet}
 
-							<div>
-								<span class="label" id="screenshots-label">
-									Screenshots (bis zu {MAX_SCREENSHOTS})
-								</span>
-								<ul class="flex flex-wrap gap-3" aria-labelledby="screenshots-label">
-									{#each screenshots as bild, i (bild.vorschau)}
-										<li class="relative">
-											<img
-												src={bild.vorschau}
-												alt="Screenshot {i + 1}"
-												class="h-24 w-16 rounded-lg object-cover ring-1 ring-stone-200 dark:ring-stone-700"
-											/>
-											<button
-												type="button"
-												class="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-stone-900 text-sm text-white dark:bg-stone-100 dark:text-stone-900"
-												aria-label="Screenshot {i + 1} entfernen"
-												onclick={() => entferneBild(i)}
-											>
-												✕
-											</button>
-										</li>
-									{/each}
-									{#if screenshots.length < MAX_SCREENSHOTS}
-										<li>
-											<label
-												class="grid h-24 w-16 cursor-pointer place-items-center rounded-lg border border-dashed border-stone-400 text-2xl text-stone-500 focus-within:outline-2 focus-within:outline-rose-700 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800"
-											>
-												<span aria-hidden="true">＋</span>
-												<span class="sr-only">Screenshot hinzufügen</span>
-												<input
-													type="file"
-													accept="image/*"
-													multiple
-													class="sr-only"
-													onchange={waehleBilder}
-												/>
-											</label>
-										</li>
-									{/if}
-								</ul>
-							</div>
-
-							<div>
-								<label class="label" for="posttext">
-									Text aus dem Post (falls du ihn kopieren kannst)
-								</label>
-								<textarea
-									id="posttext"
-									class="input"
-									rows="3"
-									maxlength={MAX_POSTTEXT}
-									placeholder="Beschreibung aus Instagram hier einfügen"
-									bind:value={posttext}></textarea>
-							</div>
-
-							<button
-								type="button"
-								class="btn-secondary"
-								disabled={kiLaeuft || !hatInhalt}
-								onclick={mitKi}
+				{#snippet nachTb()}
+					{#if !dublette}
+						<div class="flex flex-col gap-3">
+							<section
+								class="flex flex-col gap-3 rounded-xl border border-dashed border-stone-300 p-3 dark:border-stone-700"
+								aria-labelledby="ki-titel"
 							>
-								{kiLaeuft ? 'KI liest den Post …' : 'Mit KI ausfüllen'}
-							</button>
-							{#if kiFehler}
-								<p class="alert-error" role="alert">{kiFehler}</p>
-							{/if}
-						</section>
-
-						{#if kiErgebnis}
-							<div class="mt-3 flex flex-col gap-2" role="status">
-								{#if !kiErgebnis.ist_gewinnspiel}
-									<p class="alert-warn">
-										Das sieht nicht nach einem Gewinnspiel aus. Prüf den Post, bevor du speicherst.
+								<div>
+									<h2 id="ki-titel" class="font-semibold">Mit KI ausfüllen</h2>
+									<p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+										Mach Screenshots vom Post und von der Beschreibung (vorher auf „mehr“ tippen)
+										und wähle sie hier aus. Kopierten Text kannst du auch einfügen. Die
+										Teilnahmebedingungen liest die KI mit, wenn oben ein Link steht oder sie einen
+										im Post findet. Alles geht zur Auswertung an Claude (Anthropic); Screenshots
+										werden nicht gespeichert.
 									</p>
-								{/if}
-								{#if !link}
-									<p class="alert-warn">Jetzt fehlt noch der Link zum Post. {LINK_KOPIEREN}</p>
-								{/if}
-								<p class="alert-info">
-									Von der KI ausgefüllt.
-									{#if Object.values(markiert).some(Boolean)}
-										Gelb markierte Felder bitte prüfen.
-									{:else}
-										Bitte kurz prüfen und speichern.
-									{/if}
-								</p>
-								{#if kiErgebnis.warnungen.length > 0}
-									<ul class="alert-warn flex list-none flex-col gap-1">
-										{#each kiErgebnis.warnungen as warnung, i (i)}
-											<li>⚠ {warnung}</li>
+								</div>
+
+								<div>
+									<span class="label" id="screenshots-label">
+										Screenshots (bis zu {MAX_SCREENSHOTS})
+									</span>
+									<ul class="flex flex-wrap gap-3" aria-labelledby="screenshots-label">
+										{#each screenshots as bild, i (bild.vorschau)}
+											<li class="relative">
+												<img
+													src={bild.vorschau}
+													alt="Screenshot {i + 1}"
+													class="h-24 w-16 rounded-lg object-cover ring-1 ring-stone-200 dark:ring-stone-700"
+												/>
+												<button
+													type="button"
+													class="absolute -top-2 -right-2 grid size-7 place-items-center rounded-full bg-stone-900 text-sm text-white dark:bg-stone-100 dark:text-stone-900"
+													aria-label="Screenshot {i + 1} entfernen"
+													onclick={() => entferneBild(i)}
+												>
+													✕
+												</button>
+											</li>
 										{/each}
+										{#if screenshots.length < MAX_SCREENSHOTS}
+											<li>
+												<label
+													class="grid h-24 w-16 cursor-pointer place-items-center rounded-lg border border-dashed border-stone-400 text-2xl text-stone-500 focus-within:outline-2 focus-within:outline-rose-700 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800"
+												>
+													<span aria-hidden="true">＋</span>
+													<span class="sr-only">Screenshot hinzufügen</span>
+													<input
+														type="file"
+														accept="image/*"
+														multiple
+														class="sr-only"
+														onchange={waehleBilder}
+													/>
+												</label>
+											</li>
+										{/if}
 									</ul>
+								</div>
+
+								<div>
+									<label class="label" for="posttext">
+										Text aus dem Post (falls du ihn kopieren kannst)
+									</label>
+									<textarea
+										id="posttext"
+										class="input"
+										rows="3"
+										maxlength={MAX_POSTTEXT}
+										placeholder="Beschreibung aus Instagram hier einfügen"
+										bind:value={posttext}></textarea>
+								</div>
+
+								<button
+									type="button"
+									class="btn-secondary"
+									disabled={kiLaeuft || !hatInhalt}
+									onclick={mitKi}
+								>
+									{kiLaeuft ? 'KI liest den Post …' : 'Mit KI ausfüllen'}
+								</button>
+								{#if kiFehler}
+									<p class="alert-error" role="alert">{kiFehler}</p>
 								{/if}
-							</div>
-						{/if}
+							</section>
+
+							{#if kiErgebnis}
+								<div class="flex flex-col gap-2" role="status">
+									{#if !kiErgebnis.ist_gewinnspiel}
+										<p class="alert-warn">
+											Das sieht nicht nach einem Gewinnspiel aus. Prüf den Post, bevor du
+											speicherst.
+										</p>
+									{/if}
+									{#if !link}
+										<p class="alert-warn">Jetzt fehlt noch der Link zum Post. {LINK_KOPIEREN}</p>
+									{/if}
+									<p class="alert-info">
+										Von der KI ausgefüllt.
+										{#if Object.values(markiert).some(Boolean)}
+											Gelb markierte Felder bitte prüfen.
+										{:else}
+											Bitte kurz prüfen und speichern.
+										{/if}
+									</p>
+									{#if kiTb?.gelesen}
+										<p class="alert-info">
+											{kiTb.gefunden
+												? 'Im Post stand ein Link zu den Teilnahmebedingungen, die KI hat sie mitgelesen.'
+												: 'Die KI hat die Teilnahmebedingungen mitgelesen.'}
+										</p>
+									{:else if kiTb}
+										<p class="alert-warn">
+											Die Teilnahmebedingungen ließen sich nicht lesen ({kiTb.grund}). Die KI hat
+											nur den Post ausgewertet.
+										</p>
+									{/if}
+									{#if kiErgebnis.warnungen.length > 0}
+										<ul class="alert-warn flex list-none flex-col gap-1">
+											{#each kiErgebnis.warnungen as warnung, i (i)}
+												<li>⚠ {warnung}</li>
+											{/each}
+										</ul>
+									{/if}
+								</div>
+							{/if}
+						</div>
 					{/if}
 				{/snippet}
 			</GiveawayForm>

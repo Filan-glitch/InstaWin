@@ -7,15 +7,15 @@ Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Teilen-Menü, Link o
 
 ## Stand
 
-| Phase               | Status                                                                  |
-| ------------------- | ----------------------------------------------------------------------- |
-| 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI           |
-| 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil |
-| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv           |
-| 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text und Screenshots  |
-| 4 Teilen & PWA      | fertig: installierbar, Teilen-Menü (Android), Einfügen, Offline-Liste   |
-| 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)    |
-| 6 Live gehen        | offen                                                                   |
+| Phase               | Status                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI                                |
+| 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil                      |
+| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv                                |
+| 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text, Screenshots und Teilnahmebedingungen |
+| 4 Teilen & PWA      | fertig: installierbar, Teilen-Menü (Android mit Chrome), Einfügen, Offline-Liste             |
+| 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)                         |
+| 6 Live gehen        | offen                                                                                        |
 
 ## Techstack
 
@@ -47,7 +47,7 @@ pnpm dev
 
 **App und Teilen lokal:** Der Service Worker läuft nur im Build, nicht mit `pnpm dev`. Zum Ausprobieren `pnpm build` und `pnpm preview` (http://localhost:4173). Chrome zeigt dann „App installieren“, und unter DevTools → Application lassen sich Manifest, Service Worker, Cache und Offline-Modus prüfen. Teilen lässt sich ohne Handy nachstellen, indem man ein Formular mit `multipart/form-data` per POST an `/teilen` schickt (Felder `title`, `text`, `url`, Dateien `bilder`).
 
-**KI lokal:** Die Edge Function `extract` braucht einen API-Key. Dafür `supabase/functions/.env` mit `ANTHROPIC_API_KEY=…` anlegen (steht in `.gitignore`) und `pnpm exec supabase functions serve` starten. Ohne Key meldet die App „KI noch nicht eingerichtet“, und man füllt von Hand aus. Die Tests (`pnpm check:functions`) brauchen keinen Key; sie ersetzen Claude durch einen Nachbau.
+**KI lokal:** Die Edge Function `extract` braucht einen API-Key. Dafür `supabase/functions/.env` mit `ANTHROPIC_API_KEY=…` anlegen (steht in `.gitignore`) und `pnpm exec supabase functions serve` starten. Ohne Key meldet die App „KI noch nicht eingerichtet“, und man füllt von Hand aus. Die Tests (`pnpm check:functions`) brauchen keinen Key; sie ersetzen Claude durch einen Nachbau. Steht ein Link zu den Teilnahmebedingungen im Formular, lädt die Function die Seite selbst und gibt sie der KI mit; lokale Adressen sperrt sie, außer mit `TB_ERLAUBE_LOCALHOST=1` (nur für Tests auf dem eigenen Rechner).
 
 ## Skripte
 
