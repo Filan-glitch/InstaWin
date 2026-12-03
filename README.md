@@ -7,15 +7,15 @@ Eine PWA für den Freundeskreis: Instagram-Gewinnspiele per Teilen-Menü, Link o
 
 ## Stand
 
-| Phase               | Status                                                                  |
-| ------------------- | ----------------------------------------------------------------------- |
-| 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI           |
-| 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil |
-| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv           |
-| 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text und Screenshots  |
-| 4 Teilen & PWA      | fertig: installierbar, Teilen-Menü (Android), Einfügen, Offline-Liste   |
-| 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)    |
-| 6 Live gehen        | offen                                                                   |
+| Phase               | Status                                                                           |
+| ------------------- | -------------------------------------------------------------------------------- |
+| 0 Fundament         | fertig: SvelteKit 3, Tailwind 4, Vitest, ESLint, Prettier, CI                    |
+| 1 Daten & Anmeldung | fertig: Schema, RLS, RPCs, pgTAP-Tests, Login per Code, Gruppen, Profil          |
+| 2 Liste & Echtzeit  | fertig: Live-Liste, Filter, Status, Eintragen, Detail, Archiv                    |
+| 3 KI-Extraktion     | fertig: Edge Function `extract`, Vorbefüllung aus Text und Screenshots           |
+| 4 Teilen & PWA      | fertig: installierbar, Teilen-Menü (Android mit Chrome), Einfügen, Offline-Liste |
+| 5 Erinnerungen      | offen (Cron-Job und `due_reminders()` stehen schon in der Datenbank)             |
+| 6 Live gehen        | offen                                                                            |
 
 ## Techstack
 

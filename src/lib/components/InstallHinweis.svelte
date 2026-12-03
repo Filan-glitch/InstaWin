@@ -54,14 +54,20 @@
 		</p>
 	{:else}
 		<p class="text-sm text-stone-600 dark:text-stone-400">
-			Dann erscheint der Radar in Instagram unter „Teilen“, und du kannst Posts und Screenshots
-			direkt hierher schicken. Die Liste geht auch ohne Internet.
+			{#if geraet.plattform === 'android'}
+				Über Chrome installiert, erscheint der Radar in Instagram unter „Teilen“, und du kannst
+				Posts und Screenshots direkt hierher schicken. Andere Browser (z. B. Vanadium, Firefox)
+				legen nur eine Verknüpfung an, die im Teilen-Menü fehlt.
+			{:else}
+				Dann startet der Radar wie eine eigene App.
+			{/if}
+			Die Liste geht auch ohne Internet.
 		</p>
 		{#if installation.kannDirekt}
 			<button class="btn-primary" type="button" onclick={installieren}>Installieren</button>
 		{:else}
 			<p class="text-sm text-stone-600 dark:text-stone-400">
-				Im Chrome-Menü (⋮) auf „<span class="font-medium">App installieren</span>“ oder „Zum
+				Im Browser-Menü (⋮) auf „<span class="font-medium">App installieren</span>“ oder „Zum
 				Startbildschirm hinzufügen“ tippen.
 			</p>
 		{/if}

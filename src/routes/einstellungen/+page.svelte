@@ -238,7 +238,10 @@
 					</li>
 				</ul>
 				<p class="mt-1 text-xs text-stone-500">
-					Das geht, sobald der Radar als App installiert ist.
+					Das geht, wenn der Radar über Chrome installiert ist (mit Google-Play-Diensten). Andere
+					Browser wie Vanadium oder Firefox legen nur eine Verknüpfung an, die im Teilen-Menü nicht
+					erscheint. Dann geht es wie beim iPhone: Screenshots beim „＋“ wählen und den Link mit
+					„Link kopieren“ und „Einfügen“ holen.
 				</p>
 			</div>
 		{/if}
