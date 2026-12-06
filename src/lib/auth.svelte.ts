@@ -59,9 +59,12 @@ class AuthState {
 		if (data.session) this.#setze(data.session, false);
 	}
 
-	async signOut() {
-		// Ohne Netz lässt sich die Sitzung nicht beim Server beenden; dann nur auf diesem Gerät.
-		await supabase.auth.signOut(navigator.onLine ? undefined : { scope: 'local' });
+	/**
+	 * Ohne Netz lässt sich die Sitzung nicht beim Server beenden; dann nur auf diesem Gerät.
+	 * Nach dem Löschen des Kontos gibt es dort auch nichts mehr zu beenden.
+	 */
+	async signOut(nurDiesesGeraet = !navigator.onLine) {
+		await supabase.auth.signOut(nurDiesesGeraet ? { scope: 'local' } : undefined);
 		vergissAlles();
 		this.#setze(null, false);
 	}

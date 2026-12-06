@@ -60,6 +60,11 @@ describe('pruefe', () => {
 		});
 	});
 
+	it('ergänzt https:// beim Link zu den Teilnahmebedingungen', () => {
+		const ergebnis = pruefe(werte({ teilnahmebedingungen: ' www.marke.de/tb ' }));
+		expect(ergebnis.ok && ergebnis.daten.teilnahmebedingungen_url).toBe('https://www.marke.de/tb');
+	});
+
 	it('akzeptiert Stories ohne Shortcode', () => {
 		const ergebnis = pruefe(werte({ url: 'https://instagram.com/stories/marke/3141592653589/' }));
 		expect(ergebnis.ok && ergebnis.daten.shortcode).toBeNull();
@@ -83,7 +88,7 @@ describe('pruefe', () => {
 				url: 'https://example.com/gewinnspiel',
 				gewinn: ' ',
 				minAlter: '18+',
-				teilnahmebedingungen: 'marke.de/tb'
+				teilnahmebedingungen: 'siehe Bio'
 			})
 		);
 		expect(ergebnis).toEqual({
@@ -92,7 +97,7 @@ describe('pruefe', () => {
 				url: 'Das ist kein Link zu einem Instagram-Post, Reel oder einer Story.',
 				gewinn: 'Pflichtfeld: Trag kurz ein, was es zu gewinnen gibt.',
 				minAlter: 'Bitte ein Alter zwischen 0 und 99 angeben.',
-				teilnahmebedingungen: 'Bitte einen vollständigen Link (https://…) angeben.'
+				teilnahmebedingungen: 'Das ist kein Link, z. B. www.marke.de/teilnahmebedingungen.'
 			}
 		});
 	});

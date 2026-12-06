@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { auth } from '#lib/auth.svelte.ts';
 	import { errorMessage, safeRedirect } from '#lib/errors.ts';
@@ -12,6 +13,16 @@
 	let code = $state('');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	let codeFormular = $state<HTMLFormElement | null>(null);
+
+	/** Länge des Codes aus der Mail, wird von `pnpm verbindungen` geprüft. */
+	const CODE_LAENGE = 6;
+
+	/** Sobald der Code vollständig ist, gleich prüfen, ohne extra auf „Anmelden“ zu tippen. */
+	function codeEingegeben(event: Event & { currentTarget: HTMLInputElement }) {
+		const ziffern = event.currentTarget.value.replace(/\D/g, '');
+		if (!busy && ziffern.length === CODE_LAENGE) codeFormular?.requestSubmit();
+	}
 
 	// Schon angemeldet (z. B. über den Link in der Mail): direkt weiter.
 	$effect(() => {
@@ -87,9 +98,15 @@
 				<p class="text-sm text-stone-500">
 					Kein Passwort nötig. Du bekommst einen 6-stelligen Code.
 				</p>
+				<p class="text-xs text-stone-500">
+					Deine E-Mail-Adresse wird für die Anmeldung und dein Konto gespeichert.
+					<a class="underline underline-offset-4" href={resolve('/datenschutz')}>
+						Mehr zum Datenschutz
+					</a>
+				</p>
 			</form>
 		{:else}
-			<form class="flex flex-col gap-4" onsubmit={verifyCode}>
+			<form class="flex flex-col gap-4" onsubmit={verifyCode} bind:this={codeFormular}>
 				<p class="text-sm text-stone-600 dark:text-stone-400">
 					Wir haben einen Code an <strong>{email}</strong> geschickt.
 				</p>
@@ -105,6 +122,7 @@
 						maxlength="7"
 						required
 						bind:value={code}
+						oninput={codeEingegeben}
 					/>
 				</div>
 				<button class="btn-primary" type="submit" disabled={busy}>

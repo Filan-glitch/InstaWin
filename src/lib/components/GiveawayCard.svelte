@@ -53,7 +53,7 @@
 		</p>
 	{:else}
 		<div class="flex flex-col gap-2">
-			<StatusToggle giveawayId={giveaway.id} />
+			<StatusToggle giveawayId={giveaway.id} titel={giveaway.gewinn} rueckgaengig />
 			<a
 				class="btn-secondary min-h-10 text-sm"
 				href={giveaway.url}

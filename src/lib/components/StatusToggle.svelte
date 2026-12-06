@@ -1,13 +1,21 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/errors.ts';
 	import { giveaways } from '#lib/giveaways.svelte.ts';
+	import { hinweis } from '#lib/hinweis.svelte.ts';
 	import type { Status } from '#lib/list.ts';
 
 	interface Props {
 		giveawayId: string;
+		/** Für den Hinweis nach dem Ändern, z. B. der Gewinn. */
+		titel?: string | null;
+		/**
+		 * In der Liste verschwindet die Karte je nach Filter sofort. Dann unten kurz bestätigen und
+		 * „Rückgängig“ anbieten.
+		 */
+		rueckgaengig?: boolean;
 	}
 
-	let { giveawayId }: Props = $props();
+	let { giveawayId, titel = null, rueckgaengig = false }: Props = $props();
 
 	const OPTIONEN: Array<{ status: Status; label: string }> = [
 		{ status: 'offen', label: 'Offen' },
@@ -15,16 +23,31 @@
 		{ status: 'ignoriert', label: 'Ignorieren' }
 	];
 
+	const BESTAETIGUNG: Record<Status, string> = {
+		offen: 'wieder offen',
+		teilgenommen: 'mitgemacht',
+		ignoriert: 'ignoriert'
+	};
+
 	const aktuell = $derived(giveaways.statusVon(giveawayId));
 	let error = $state<string | null>(null);
 
 	async function setze(status: Status) {
 		if (status === aktuell) return;
+		const vorher = aktuell;
 		error = null;
+		if (rueckgaengig) {
+			hinweis.zeige(`${titel ? `„${titel}“: ` : ''}${BESTAETIGUNG[status]}`, {
+				label: 'Rückgängig',
+				ausfuehren: () => giveaways.setStatus(giveawayId, vorher)
+			});
+		}
 		try {
 			await giveaways.setStatus(giveawayId, status);
 		} catch (err) {
 			error = errorMessage(err);
+			// Die Karte ist wieder da; der Hinweis darf nicht „mitgemacht“ behaupten.
+			if (rueckgaengig) hinweis.zeige(`Nicht gespeichert: ${error}`);
 		}
 	}
 </script>

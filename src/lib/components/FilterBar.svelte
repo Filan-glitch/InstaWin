@@ -27,7 +27,7 @@
 		{#each OPTIONEN as option (option.wert)}
 			<button
 				type="button"
-				class="chip shrink-0"
+				class="chip min-h-10 shrink-0"
 				aria-pressed={filter.status === option.wert}
 				onclick={() => (filter = { ...filter, status: option.wert })}
 			>

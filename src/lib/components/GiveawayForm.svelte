@@ -125,7 +125,7 @@
 			class="input"
 			type="url"
 			inputmode="url"
-			placeholder="https://…"
+			placeholder="z. B. www.marke.de/teilnahmebedingungen"
 			autocomplete="off"
 			aria-invalid={!!fehler.teilnahmebedingungen}
 			aria-describedby={fehler.teilnahmebedingungen ? 'tb-fehler' : undefined}

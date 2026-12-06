@@ -212,9 +212,13 @@ export function createHandler(deps: Abhaengigkeiten) {
 			return ergebnis;
 		};
 
-		/** Ein Aufruf bei Claude, mit oder ohne Teilnahmebedingungen. */
+		/**
+		 * Ein Aufruf bei Claude, mit oder ohne Teilnahmebedingungen. `festerTbLink` gilt statt des
+		 * Links, den die KI nennt (vom Nutzer eingetragen oder schon geladen).
+		 */
 		const durchlauf = async (
-			tb: { url: string; inhalt: TbInhalt } | null
+			tb: { url: string; inhalt: TbInhalt } | null,
+			festerTbLink: string | null
 		): Promise<{ ok: true; daten: Extraktion } | { ok: false; status: number; body: Antwort }> => {
 			const inhalt: Anthropic.ContentBlockParam[] = bilder.map(
 				(bild): Anthropic.ImageBlockParam => ({
@@ -265,7 +269,7 @@ export function createHandler(deps: Abhaengigkeiten) {
 				}
 
 				await protokolliere(true, antwort.usage);
-				return { ok: true, daten: normalisiere(ergebnis) };
+				return { ok: true, daten: normalisiere(ergebnis, festerTbLink) };
 			} catch (err) {
 				await protokolliere(false);
 				if (err instanceof Anthropic.APIError) {
@@ -335,29 +339,28 @@ export function createHandler(deps: Abhaengigkeiten) {
 			}
 		}
 
+		// Der eigene Link bleibt, auch wenn die KI einen anderen oder keinen nennt.
 		const erster = await durchlauf(
-			tbAngegeben && tbInhalt ? { url: tbAngegeben, inhalt: tbInhalt } : null
+			tbAngegeben && tbInhalt ? { url: tbAngegeben, inhalt: tbInhalt } : null,
+			tbAngegeben
 		);
 		if (!erster.ok) return antworte(erster.status, erster.body);
 		let daten = erster.daten;
 
-		if (tbAngegeben) {
-			// Der eigene Link bleibt, auch wenn die KI einen anderen oder keinen nennt.
-			daten = {
-				...daten,
-				teilnahmebedingungen_url: tbAngegeben,
-				unsichere_felder: daten.unsichere_felder.filter((f) => f !== 'teilnahmebedingungen_url')
-			};
-		} else if (daten.teilnahmebedingungen_url && !istInstagram(daten.teilnahmebedingungen_url)) {
-			// 2. Link im Post gefunden: laden und die KI ein zweites Mal mit beidem fragen.
+		if (
+			!tbAngegeben &&
+			daten.teilnahmebedingungen_url &&
+			!istInstagram(daten.teilnahmebedingungen_url)
+		) {
+			// 2. Link im Post gefunden (auch ohne https://): laden und die KI ein zweites Mal mit beidem fragen.
 			const gefunden = daten.teilnahmebedingungen_url;
 			const geladen = await ladeTb(gefunden);
 			if ('fehler' in geladen) {
 				tbStatus = { gelesen: false, gefunden: true, grund: geladen.fehler };
 			} else {
-				const zweiter = await durchlauf({ url: gefunden, inhalt: geladen });
+				const zweiter = await durchlauf({ url: gefunden, inhalt: geladen }, gefunden);
 				if (zweiter.ok) {
-					daten = { ...zweiter.daten, teilnahmebedingungen_url: gefunden };
+					daten = zweiter.daten;
 					tbStatus = { gelesen: true, gefunden: true };
 				} else {
 					// Das erste Ergebnis ist trotzdem brauchbar.

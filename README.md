@@ -70,7 +70,8 @@ pnpm dev
 src/
   env.ts                 Öffentliche Umgebungsvariablen ($app/env/public)
   lib/                   Supabase-Client, Auth- und Gruppen-State, Filter-Logik
-  routes/                Seiten: /, /neu, /g/[id], /archiv, /login, /join/[code], /einstellungen
+  routes/                Seiten: /, /neu, /g/[id], /archiv, /login, /join/[code], /einstellungen,
+                         /impressum, /datenschutz
   service-worker/        Offline-Cache und Teilen-Ziel (POST /teilen), eigene tsconfig
 static/                  manifest.webmanifest, App-Icons (PNG aus den SVGs in static/icons)
 cloudflare/worker.js     Antwort auf /teilen, falls der Service Worker im Browser fehlt
@@ -138,6 +139,22 @@ PUBLIC_SUPABASE_URL=http://127.0.0.1:54321 node scripts/verbindungen.mjs --nur-w
 | `PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Variable | Publishable Key (`sb_publishable_…`)                                     |
 | `CLOUDFLARE_API_TOKEN`            | Secret   | Cloudflare-Token mit der Berechtigung „Account · Workers Scripts · Edit“ |
 | `CLOUDFLARE_ACCOUNT_ID`           | Variable | Cloudflare-Konto-ID                                                      |
+| `PUBLIC_IMPRESSUM_NAME`           | Variable | Vor- und Nachname für Impressum und Datenschutzerklärung                 |
+| `PUBLIC_IMPRESSUM_STRASSE`        | Variable | Straße und Hausnummer (ladungsfähige Anschrift, kein Postfach)           |
+| `PUBLIC_IMPRESSUM_ORT`            | Variable | Postleitzahl und Ort                                                     |
+| `PUBLIC_IMPRESSUM_EMAIL`          | Variable | E-Mail für Kontakt und Datenschutzanfragen                               |
+| `PUBLIC_IMPRESSUM_TELEFON`        | Variable | optional: Telefonnummer                                                  |
+
+Ohne die Impressum-Variablen scheitert der Build (`src/env.ts`), damit nie eine App ohne Impressum live geht. Sie stehen bewusst nicht im Repo, weil es öffentlich ist.
+
+### Rechtliches
+
+- **Impressum** (`/impressum`) und **Datenschutzerklärung** (`/datenschutz`) sind ohne Anmeldung erreichbar und von jeder Seite aus verlinkt (Fußzeile, Login, KI-Hinweis beim Eintragen).
+- **Konto löschen** (Art. 17 DSGVO): Unter „Profil“ löscht die RPC `delete_account()` das Konto mit allen persönlichen Daten. Gruppen, in denen sonst niemand ist, verschwinden mit; Einträge in gemeinsamen Gruppen bleiben ohne Bezug zur Person.
+- **Aufbewahrung:** Der Cron-Job `extraction-log-aufraeumen` löscht das KI-Protokoll nach 30 Tagen.
+- **Kein Cookie-Banner nötig:** Die App speichert im Browser nur, was sie zum Funktionieren braucht (§ 25 Abs. 2 Nr. 2 TDDDG), und bindet nichts von Dritten ein (keine Web-Fonts, kein Tracking). Das sollte so bleiben; sonst braucht es eine Einwilligung.
+- **Auftragsverarbeitung:** Mit Cloudflare, Supabase, Resend und Anthropic muss je ein Auftragsverarbeitungsvertrag (DPA) bestehen. Meist ist er Teil der Vertragsbedingungen; bei Supabase fordert man ihn in den Organisationseinstellungen unter „Legal Documents“ an.
+- **Ändert sich die Verarbeitung** (neue Dienste, Push-Erinnerungen in Phase 5), vorher `src/routes/datenschutz/+page.svelte` und `DATENSCHUTZ_STAND` in `src/lib/rechtliches.ts` anpassen.
 
 ### Einstellungen außerhalb des Repos
 

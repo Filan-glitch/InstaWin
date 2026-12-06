@@ -2,7 +2,7 @@
 // Phase 3 füllt dasselbe Formular mit dem Ergebnis der KI vor.
 import { z } from 'zod';
 import { findInstagramLink } from '#shared/instagram.ts';
-import type { Extraktion, UnsicheresFeld } from '#shared/extraction-schema.ts';
+import { gueltigeUrl, type Extraktion, type UnsicheresFeld } from '#shared/extraction-schema.ts';
 import { AUFGABEN, REGIONEN, type Aufgabe, type Region } from '#shared/regions.ts';
 import { ausEingabe, zuEingabe } from './time';
 import type { Giveaway } from './list';
@@ -30,6 +30,9 @@ export type FormFehler = Partial<Record<keyof FormWerte, string>>;
 export type Markierung = Partial<Record<keyof FormWerte, boolean>>;
 
 export type PruefErgebnis = { ok: true; daten: GiveawayInput } | { ok: false; fehler: FormFehler };
+
+/** Meldung, wenn im Feld für die Teilnahmebedingungen kein Link steht. */
+export const TB_FEHLER = 'Das ist kein Link, z. B. www.marke.de/teilnahmebedingungen.';
 
 export function leereWerte(url = ''): FormWerte {
 	return {
@@ -165,16 +168,10 @@ const schema = z.object({
 		.max(500, 'Der Link ist zu lang.')
 		.transform((value, ctx) => {
 			if (!value) return null;
-			try {
-				const url = new URL(value);
-				if (url.protocol === 'https:' || url.protocol === 'http:') return url.href;
-			} catch {
-				// unten gemeldet
-			}
-			ctx.addIssue({
-				code: 'custom',
-				message: 'Bitte einen vollständigen Link (https://…) angeben.'
-			});
+			// Ergänzt https://, wenn nur „www.marke.de/tb“ dasteht.
+			const url = gueltigeUrl(value);
+			if (url) return url;
+			ctx.addIssue({ code: 'custom', message: TB_FEHLER });
 			return z.NEVER;
 		}),
 	warnungen: z
