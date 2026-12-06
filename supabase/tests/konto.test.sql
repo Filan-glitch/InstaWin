@@ -4,7 +4,7 @@ begin;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(12);
+select plan(13);
 
 insert into auth.users (id, email, aud, role)
 values
@@ -58,7 +58,16 @@ select public.join_group((select invite_code from t_gemeinsam));
 insert into public.participations (giveaway_id, status)
 select id, 'ignoriert' from public.giveaways where shortcode = 'KontoGemein';
 
+-- Bob darf den Eintrag korrigieren, aber Alice nicht als Erstellerin austragen.
+update public.giveaways set created_by = null, gewinn = 'Für alle!' where shortcode = 'KontoGemein';
+
 select pg_temp.logout();
+
+select is(
+  (select created_by from public.giveaways where shortcode = 'KontoGemein'),
+  'd1000000-0000-4000-8000-0000000000d1'::uuid,
+  'Den Ersteller kann niemand von Hand entfernen'
+);
 
 insert into public.extraction_log (user_id, model, ok)
 values
