@@ -155,7 +155,22 @@
 		{/if}
 
 		{#if !giveaways.loaded}
-			<p class="py-16 text-center text-stone-500" role="status">Lädt …</p>
+			<div
+				class="flex animate-pulse flex-col gap-3 motion-reduce:animate-none"
+				role="status"
+				aria-label="Gewinnspiele werden geladen"
+			>
+				{#each [0, 1, 2] as i (i)}
+					<div class="card flex flex-col gap-3" aria-hidden="true">
+						<div class="h-5 w-3/4 rounded-md bg-stone-200 dark:bg-stone-800"></div>
+						<div class="flex gap-2">
+							<div class="h-5 w-16 rounded-full bg-stone-200 dark:bg-stone-800"></div>
+							<div class="h-5 w-24 rounded-full bg-stone-200 dark:bg-stone-800"></div>
+						</div>
+						<div class="h-11 rounded-xl bg-stone-100 dark:bg-stone-800/60"></div>
+					</div>
+				{/each}
+			</div>
 		{:else if giveaways.error}
 			<p class="alert-error" role="alert">{errorMessage(giveaways.error)}</p>
 		{:else if zahlen.alle === 0 && !filter.passtZuMir}

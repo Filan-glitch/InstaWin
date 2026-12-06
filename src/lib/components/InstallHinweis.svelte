@@ -2,7 +2,7 @@
 	import { installation } from '#lib/installation.svelte.ts';
 
 	interface Props {
-		/** Auf der Liste lässt sich der Hinweis wegklicken, in den Einstellungen nicht. */
+		/** Auf der Liste lässt sich der Hinweis wegklicken, im Profil nicht. */
 		schliessbar?: boolean;
 	}
 

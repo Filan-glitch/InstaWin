@@ -13,6 +13,7 @@
 	import { formatStand } from '#lib/offline.ts';
 	import { profile } from '#lib/profile.svelte.ts';
 	import BottomNav from '#lib/components/BottomNav.svelte';
+	import Hinweisleiste from '#lib/components/Hinweisleiste.svelte';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -141,3 +142,5 @@
 {#if showNav}
 	<BottomNav />
 {/if}
+
+<Hinweisleiste ueberNavigation={showNav} />

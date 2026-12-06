@@ -132,14 +132,11 @@
 </script>
 
 <svelte:head>
-	<title>Einstellungen · Gewinnspiel-Radar</title>
+	<title>Profil · Gewinnspiel-Radar</title>
 </svelte:head>
 
 <main class="flex flex-col gap-6 pt-2">
-	<header class="flex items-center gap-2">
-		<a class="btn-link" href={resolve('/')}>← Zurück</a>
-		<h1 class="text-2xl font-semibold">Einstellungen</h1>
-	</header>
+	<h1 class="text-2xl font-semibold">Profil</h1>
 
 	{#if error}
 		<p class="alert-error" role="alert">{error}</p>

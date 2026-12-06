@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -53,8 +53,10 @@
 	let teilenHinweis = $state<{ fehler: boolean; text: string } | null>(null);
 	let einfuegenFehler = $state<string | null>(null);
 	const kannEinfuegen = typeof navigator !== 'undefined' && !!navigator.clipboard?.readText;
+	let ergebnisBereich = $state<HTMLElement | null>(null);
 
 	const link = $derived(findInstagramLink(werte.url));
+	const offeneFelder = $derived(Object.values(markiert).filter(Boolean).length);
 	const tbLink = $derived(gueltigeUrl(werte.teilnahmebedingungen));
 	// Die Teilnahmebedingungen allein reichen der KI auch.
 	const hatInhalt = $derived(posttext.trim().length > 0 || screenshots.length > 0 || !!tbLink);
@@ -192,6 +194,7 @@
 			return;
 		}
 		kiLaeuft = true;
+		let ausgefuellt = false;
 		try {
 			const ergebnis = await liesAus({
 				url: link?.url,
@@ -205,12 +208,23 @@
 				kiErgebnis = ergebnis.daten;
 				kiTb = ergebnis.teilnahmebedingungen;
 				fehler = {};
+				ausgefuellt = true;
 			} else {
 				kiFehler = ergebnis.fehler;
 			}
 		} finally {
 			kiLaeuft = false;
 		}
+		if (ausgefuellt) await zeigeErgebnis();
+	}
+
+	/** Führt zum Ergebnis, direkt darunter folgen die gelb markierten Felder. */
+	async function zeigeErgebnis() {
+		// Erst wenn die Ladeanzeige weg ist, steht das Ergebnis an seinem Platz.
+		await tick();
+		const ruhig = matchMedia('(prefers-reduced-motion: reduce)').matches;
+		ergebnisBereich?.scrollIntoView({ behavior: ruhig ? 'auto' : 'smooth', block: 'start' });
+		ergebnisBereich?.focus({ preventScroll: true });
 	}
 
 	async function speichern() {
@@ -240,14 +254,21 @@
 	<title>Eintragen · Gewinnspiel-Radar</title>
 </svelte:head>
 
+{#snippet funken(klasse: string)}
+	<svg class="{klasse} shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+		<path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z" />
+		<path d="M18.5 13.5l.95 2.55 2.55.95-2.55.95-.95 2.55-.95-2.55L15 17l2.55-.95z" />
+	</svg>
+{/snippet}
+
 <main class="flex flex-col gap-6 pt-2">
-	<header class="flex items-center gap-2">
-		<a class="btn-link" href={resolve('/')}>← Liste</a>
-		<h1 class="text-2xl font-semibold">Eintragen</h1>
-	</header>
+	<h1 class="text-2xl font-semibold">Eintragen</h1>
 
 	{#if !groups.current}
-		<p class="alert-info">Tritt zuerst einer Gruppe bei oder gründe eine.</p>
+		<p class="alert-info">
+			Tritt zuerst einer Gruppe bei oder gründe eine.
+			<a class="font-medium underline underline-offset-4" href={resolve('/')}>Zur Startseite</a>
+		</p>
 	{:else}
 		<p class="text-sm text-stone-600 dark:text-stone-400">
 			Für „{groups.current.name}“. Pflicht sind nur der Link und was es zu gewinnen gibt.
@@ -295,22 +316,24 @@
 
 				{#snippet nachTb()}
 					{#if !dublette}
-						<div class="flex flex-col gap-3">
+						<div class="flex flex-col gap-4">
 							<section
-								class="flex flex-col gap-3 rounded-xl border border-dashed border-stone-300 p-3 dark:border-stone-700"
+								class="-mx-2 flex flex-col gap-4 rounded-2xl bg-rose-50 p-4 ring-1 ring-rose-200 dark:bg-rose-950/30 dark:ring-rose-900"
 								aria-labelledby="ki-titel"
+								aria-busy={kiLaeuft}
 							>
 								<div>
-									<h2 id="ki-titel" class="font-semibold">Mit KI ausfüllen</h2>
-									<p class="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-										Mach Screenshots vom Post und von der Beschreibung (vorher auf „mehr“ tippen)
-										und wähle sie hier aus. Kopierten Text kannst du auch einfügen. Die
-										Teilnahmebedingungen liest die KI mit, wenn oben ein Link steht oder sie einen
-										im Post findet. Alles geht zur Auswertung an Claude (Anthropic); Screenshots
-										werden nicht gespeichert.
-										<a class="underline underline-offset-4" href="{resolve('/datenschutz')}#ki">
-											Mehr zum Datenschutz
-										</a>
+									<h2
+										id="ki-titel"
+										class="flex items-center gap-2 font-semibold text-rose-800 dark:text-rose-300"
+									>
+										{@render funken('size-5')}
+										Mit KI ausfüllen
+									</h2>
+									<p class="mt-1 text-sm text-stone-700 dark:text-stone-300">
+										Screenshots vom Post und der ganzen Beschreibung (vorher auf „mehr“ tippen)
+										wählen oder Text einfügen. Die KI füllt den Rest aus und liest die
+										Teilnahmebedingungen mit, wenn sie den Link dazu kennt.
 									</p>
 								</div>
 
@@ -339,7 +362,7 @@
 										{#if screenshots.length < MAX_SCREENSHOTS}
 											<li>
 												<label
-													class="grid h-24 w-16 cursor-pointer place-items-center rounded-lg border border-dashed border-stone-400 text-2xl text-stone-500 focus-within:outline-2 focus-within:outline-rose-700 hover:bg-stone-100 dark:border-stone-600 dark:hover:bg-stone-800"
+													class="grid h-24 w-16 cursor-pointer place-items-center rounded-lg border border-dashed border-rose-300 bg-white text-2xl text-rose-700 focus-within:outline-2 focus-within:outline-rose-700 hover:bg-rose-100 dark:border-rose-800 dark:bg-stone-900 dark:text-rose-400 dark:hover:bg-rose-950"
 												>
 													<span aria-hidden="true">＋</span>
 													<span class="sr-only">Screenshot hinzufügen</span>
@@ -369,21 +392,71 @@
 										bind:value={posttext}></textarea>
 								</div>
 
-								<button
-									type="button"
-									class="btn-secondary"
-									disabled={kiLaeuft || !hatInhalt}
-									onclick={mitKi}
-								>
-									{kiLaeuft ? 'KI liest den Post …' : 'Mit KI ausfüllen'}
-								</button>
-								{#if kiFehler}
-									<p class="alert-error" role="alert">{kiFehler}</p>
-								{/if}
+								<div class="flex flex-col gap-2">
+									<button
+										type="button"
+										class="{kiErgebnis
+											? 'btn-secondary'
+											: 'btn-primary shadow-sm'} disabled:cursor-wait disabled:opacity-80"
+										disabled={kiLaeuft}
+										onclick={mitKi}
+									>
+										{#if kiLaeuft}
+											<svg
+												class="size-5 animate-spin motion-reduce:animate-none"
+												viewBox="0 0 24 24"
+												fill="none"
+												aria-hidden="true"
+											>
+												<circle
+													cx="12"
+													cy="12"
+													r="9"
+													stroke="currentColor"
+													stroke-opacity="0.25"
+													stroke-width="3"
+												/>
+												<path
+													d="M21 12a9 9 0 0 0-9-9"
+													stroke="currentColor"
+													stroke-width="3"
+													stroke-linecap="round"
+												/>
+											</svg>
+											KI liest den Post …
+										{:else if kiErgebnis}
+											{@render funken('size-4')}
+											Noch einmal mit KI ausfüllen
+										{:else}
+											{@render funken('size-5')}
+											Mit KI ausfüllen
+										{/if}
+									</button>
+									{#if kiLaeuft}
+										<p class="text-center text-xs text-stone-600 dark:text-stone-400" role="status">
+											Das dauert ein paar Sekunden.
+										</p>
+									{/if}
+									{#if kiFehler}
+										<p class="alert-error" role="alert">{kiFehler}</p>
+									{/if}
+								</div>
+
+								<p class="text-xs text-stone-600 dark:text-stone-400">
+									Geht zur Auswertung an Claude (Anthropic), Screenshots werden nicht gespeichert.
+									<a class="underline underline-offset-4" href="{resolve('/datenschutz')}#ki">
+										Mehr zum Datenschutz
+									</a>
+								</p>
 							</section>
 
 							{#if kiErgebnis}
-								<div class="flex flex-col gap-2" role="status">
+								<div
+									bind:this={ergebnisBereich}
+									class="flex scroll-mt-4 flex-col gap-2 rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700"
+									tabindex="-1"
+									role="status"
+								>
 									{#if !kiErgebnis.ist_gewinnspiel}
 										<p class="alert-warn">
 											Das sieht nicht nach einem Gewinnspiel aus. Prüf den Post, bevor du
@@ -393,41 +466,59 @@
 									{#if !link}
 										<p class="alert-warn">Jetzt fehlt noch der Link zum Post. {LINK_KOPIEREN}</p>
 									{/if}
-									<p class="alert-info">
-										Von der KI ausgefüllt.
-										{#if Object.values(markiert).some(Boolean)}
-											Gelb markierte Felder bitte prüfen.
-										{:else}
-											Bitte kurz prüfen und speichern.
+									<div class="alert-info flex flex-col gap-2">
+										<p>
+											<span class="font-semibold text-stone-900 dark:text-stone-100">
+												<span aria-hidden="true">✓</span> Von der KI ausgefüllt.
+											</span>
+											{#if offeneFelder === 0}
+												Bitte kurz prüfen und speichern.
+											{:else if offeneFelder === 1}
+												1 Feld ist gelb markiert, bitte prüfen.
+											{:else}
+												{offeneFelder} Felder sind gelb markiert, bitte prüfen.
+											{/if}
+										</p>
+										{#if kiTb?.gelesen}
+											<p>
+												{kiTb.gefunden
+													? 'Im Post stand ein Link zu den Teilnahmebedingungen, die KI hat sie mitgelesen.'
+													: 'Die KI hat die Teilnahmebedingungen mitgelesen.'}
+											</p>
+										{:else if kiTb}
+											<p class="text-amber-900 dark:text-amber-200">
+												Die Teilnahmebedingungen ließen sich nicht lesen ({kiTb.grund}). Die KI hat
+												nur den Post ausgewertet.
+											</p>
 										{/if}
-									</p>
-									{#if kiTb?.gelesen}
-										<p class="alert-info">
-											{kiTb.gefunden
-												? 'Im Post stand ein Link zu den Teilnahmebedingungen, die KI hat sie mitgelesen.'
-												: 'Die KI hat die Teilnahmebedingungen mitgelesen.'}
-										</p>
-									{:else if kiTb}
-										<p class="alert-warn">
-											Die Teilnahmebedingungen ließen sich nicht lesen ({kiTb.grund}). Die KI hat
-											nur den Post ausgewertet.
-										</p>
-									{/if}
-									{#if markiert.teilnahmebedingungen && !werte.teilnahmebedingungen.trim()}
-										<p class="alert-info">
-											Trag den Link zu den Teilnahmebedingungen (z. B. aus der Bio) oben ein und
-											tippe noch einmal auf „Mit KI ausfüllen“, dann liest die KI sie mit.
-										</p>
-									{/if}
-									{#if kiErgebnis.warnungen.length > 0}
-										<ul class="alert-warn flex list-none flex-col gap-1">
-											{#each kiErgebnis.warnungen as warnung, i (i)}
-												<li>⚠ {warnung}</li>
-											{/each}
-										</ul>
-									{/if}
+										{#if markiert.teilnahmebedingungen && !werte.teilnahmebedingungen.trim()}
+											<p>
+												Trag den Link zu den Teilnahmebedingungen (z. B. aus der Bio) oben ein und
+												tippe noch einmal auf die KI, dann liest sie sie mit.
+											</p>
+										{/if}
+										{#if kiErgebnis.warnungen.length > 0}
+											<ul
+												class="flex flex-col gap-1 border-t border-stone-300 pt-2 text-amber-900 dark:border-stone-700 dark:text-amber-200"
+												aria-label="Hinweise der KI"
+											>
+												{#each kiErgebnis.warnungen as warnung, i (i)}
+													<li class="flex gap-2">
+														<span aria-hidden="true">⚠</span>
+														<span>{warnung}</span>
+													</li>
+												{/each}
+											</ul>
+										{/if}
+									</div>
 								</div>
 							{/if}
+
+							<p
+								class="flex items-center gap-3 text-xs font-medium text-stone-500 before:h-px before:flex-1 before:bg-stone-200 after:h-px after:flex-1 after:bg-stone-200 dark:text-stone-400 dark:before:bg-stone-800 dark:after:bg-stone-800"
+							>
+								{kiErgebnis ? 'Angaben prüfen' : 'Oder von Hand ausfüllen'}
+							</p>
 						</div>
 					{/if}
 				{/snippet}
