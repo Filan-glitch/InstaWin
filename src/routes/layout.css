@@ -78,4 +78,21 @@
 	.pruefen-hinweis {
 		@apply ml-1 rounded-full bg-amber-200 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-800 dark:text-amber-100;
 	}
+
+	/* Längere Texte wie Impressum und Datenschutzerklärung */
+	.rechtstext {
+		@apply flex flex-col gap-3 text-sm leading-relaxed text-stone-700 dark:text-stone-300;
+
+		& h2 {
+			@apply mt-3 text-base font-semibold text-stone-900 dark:text-stone-100;
+		}
+
+		& ul {
+			@apply flex list-disc flex-col gap-1 pl-5;
+		}
+
+		& a {
+			@apply font-medium break-words text-rose-700 underline underline-offset-4 dark:text-rose-400;
+		}
+	}
 }

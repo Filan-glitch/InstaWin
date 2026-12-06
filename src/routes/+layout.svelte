@@ -39,9 +39,14 @@
 		if (updated.current && !willUnload && to?.url) location.href = to.url.href;
 	});
 
-	// Seiten, die ohne Anmeldung erreichbar sind.
-	const isPublic = $derived(page.route.id === '/login' || page.route.id === '/join/[code]');
-	const showNav = $derived(!!auth.session && !isPublic && !!groups.current);
+	// Seiten, die ohne Anmeldung erreichbar sind. Impressum und Datenschutzerklärung müssen
+	// von jeder Seite aus erreichbar sein, auch vor dem Anmelden.
+	const isLogin = $derived(page.route.id === '/login' || page.route.id === '/join/[code]');
+	const isRechtliches = $derived(
+		page.route.id === '/impressum' || page.route.id === '/datenschutz'
+	);
+	const isPublic = $derived(isLogin || isRechtliches);
+	const showNav = $derived(!!auth.session && !isLogin && !!groups.current);
 
 	$effect(() => {
 		if (!auth.ready || auth.session || isPublic) return;
@@ -114,6 +119,23 @@
 		{/if}
 		{@render children()}
 	{/if}
+
+	<footer class="mt-10 flex justify-center gap-6 text-xs text-stone-500 dark:text-stone-400">
+		<a
+			class="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+			href={resolve('/impressum')}
+			aria-current={page.route.id === '/impressum' ? 'page' : undefined}
+		>
+			Impressum
+		</a>
+		<a
+			class="inline-flex min-h-11 items-center underline-offset-4 hover:underline"
+			href={resolve('/datenschutz')}
+			aria-current={page.route.id === '/datenschutz' ? 'page' : undefined}
+		>
+			Datenschutz
+		</a>
+	</footer>
 </div>
 
 {#if showNav}

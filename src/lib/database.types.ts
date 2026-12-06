@@ -322,6 +322,7 @@ export type Database = {
 					isSetofReturn: false;
 				};
 			};
+			delete_account: { Args: Record<PropertyKey, never>; Returns: undefined };
 			due_reminders: {
 				Args: Record<PropertyKey, never>;
 				Returns: {

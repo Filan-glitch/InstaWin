@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { auth } from '#lib/auth.svelte.ts';
 	import { errorMessage, safeRedirect } from '#lib/errors.ts';
@@ -86,6 +87,12 @@
 				</button>
 				<p class="text-sm text-stone-500">
 					Kein Passwort nötig. Du bekommst einen 6-stelligen Code.
+				</p>
+				<p class="text-xs text-stone-500">
+					Deine E-Mail-Adresse wird für die Anmeldung und dein Konto gespeichert.
+					<a class="underline underline-offset-4" href={resolve('/datenschutz')}>
+						Mehr zum Datenschutz
+					</a>
 				</p>
 			</form>
 		{:else}

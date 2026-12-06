@@ -107,6 +107,28 @@
 		await auth.signOut();
 		await goto(resolve('/login'), { replaceState: true });
 	}
+
+	let loescht = $state(false);
+
+	async function kontoLoeschen() {
+		if (
+			!confirm(
+				'Konto wirklich endgültig löschen? Profil, Mitgliedschaften und dein Status bei allen Gewinnspielen sind dann weg. Das lässt sich nicht rückgängig machen.'
+			)
+		) {
+			return;
+		}
+		loescht = true;
+		error = null;
+		const { error: err } = await supabase.rpc('delete_account');
+		if (err) {
+			error = errorMessage(err);
+			loescht = false;
+			return;
+		}
+		await auth.signOut(true);
+		await goto(resolve('/login'), { replaceState: true });
+	}
 </script>
 
 <svelte:head>
@@ -277,5 +299,22 @@
 	<section class="card flex items-center justify-between gap-4">
 		<p class="truncate text-sm text-stone-600 dark:text-stone-400">{auth.user?.email}</p>
 		<button class="btn-secondary" type="button" onclick={signOut}>Abmelden</button>
+	</section>
+
+	<section class="card flex flex-col gap-2" aria-labelledby="konto-titel">
+		<h2 id="konto-titel" class="font-semibold">Konto löschen</h2>
+		<p class="text-sm text-stone-600 dark:text-stone-400">
+			Löscht dein Konto mit Profil, Mitgliedschaften und deinem Status bei allen Gewinnspielen.
+			Gruppen, in denen sonst niemand ist, verschwinden mit allen Einträgen. Was du in Gruppen mit
+			anderen eingetragen hast, bleibt für sie erhalten, aber ohne Bezug zu dir.
+		</p>
+		<button
+			class="btn-link justify-start text-red-700 dark:text-red-400"
+			type="button"
+			disabled={loescht}
+			onclick={kontoLoeschen}
+		>
+			{loescht ? 'Lösche …' : 'Konto endgültig löschen'}
+		</button>
 	</section>
 </main>

@@ -79,9 +79,14 @@ const DML = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 const EXPECTED_GRANTS = [
 	...APP_TABLES.flatMap((t) => DML.map((p) => `authenticated:${t}:${p}`)),
 	...EXPECTED_TABLES.flatMap((t) => DML.map((p) => `service_role:${t}:${p}`)),
-	...['is_member', 'is_owner', 'shares_group_with', 'create_group', 'join_group'].map(
-		(f) => `authenticated:${f}()`
-	),
+	...[
+		'is_member',
+		'is_owner',
+		'shares_group_with',
+		'create_group',
+		'join_group',
+		'delete_account'
+	].map((f) => `authenticated:${f}()`),
 	...['due_reminders', 'extractions_today'].map((f) => `service_role:${f}()`)
 ];
 
@@ -334,7 +339,40 @@ function checkConfig() {
 		ok = false;
 	}
 
+	checkImpressum();
 	return ok;
+}
+
+/** Angaben für Impressum und Datenschutzerklärung (src/env.ts). Ohne sie scheitert der Build. */
+function checkImpressum() {
+	const pflicht = [
+		'PUBLIC_IMPRESSUM_NAME',
+		'PUBLIC_IMPRESSUM_STRASSE',
+		'PUBLIC_IMPRESSUM_ORT',
+		'PUBLIC_IMPRESSUM_EMAIL'
+	];
+	const fehlt = pflicht.filter((name) => !(env[name] ?? '').trim());
+	if (fehlt.length > 0) {
+		report(
+			'GitHub',
+			'Impressum',
+			'fail',
+			`fehlt: ${fehlt.map((name) => `${name} (Variable)`).join(', ')}; ohne sie lässt sich die App nicht bauen`
+		);
+		return;
+	}
+	const beispiel = pflicht.filter((name) =>
+		/mustermann|musterstra|musterstadt|example\.com/i.test(env[name] ?? '')
+	);
+	if (beispiel.length > 0) {
+		report('GitHub', 'Impressum', 'fail', `noch Beispielwerte in: ${beispiel.join(', ')}`);
+		return;
+	}
+	if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((env.PUBLIC_IMPRESSUM_EMAIL ?? '').trim())) {
+		report('GitHub', 'Impressum', 'fail', 'PUBLIC_IMPRESSUM_EMAIL ist keine E-Mail-Adresse');
+		return;
+	}
+	report('GitHub', 'Impressum', 'ok', 'Name, Anschrift und E-Mail gesetzt');
 }
 
 async function checkSupabaseProject() {
@@ -622,6 +660,9 @@ async function checkDatabaseState() {
 	if (cron.includes('send-reminders'))
 		report('Datenbank', 'Cron-Job', 'ok', 'send-reminders (stündlich)');
 	else report('Datenbank', 'Cron-Job', 'fail', 'send-reminders fehlt');
+	if (cron.includes('extraction-log-aufraeumen'))
+		report('Datenbank', 'Aufbewahrung', 'ok', 'KI-Protokoll wird nach 30 Tagen gelöscht');
+	else report('Datenbank', 'Aufbewahrung', 'fail', 'Cron-Job extraction-log-aufraeumen fehlt');
 
 	/** @type {string[]} */
 	const granted = [

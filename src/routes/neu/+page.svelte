@@ -308,6 +308,9 @@
 										Teilnahmebedingungen liest die KI mit, wenn oben ein Link steht oder sie einen
 										im Post findet. Alles geht zur Auswertung an Claude (Anthropic); Screenshots
 										werden nicht gespeichert.
+										<a class="underline underline-offset-4" href="{resolve('/datenschutz')}#ki">
+											Mehr zum Datenschutz
+										</a>
 									</p>
 								</div>
 

@@ -15,5 +15,37 @@ export const variables = defineEnvVars({
 		static: true,
 		schema: z.string().min(20),
 		description: 'Publishable Key (sb_publishable_…) des Supabase-Projekts'
+	},
+	// Angaben für Impressum und Datenschutzerklärung. Sie stehen nicht im (öffentlichen) Repo,
+	// sondern als Variablen in GitHub; ohne sie lässt sich die App nicht bauen.
+	PUBLIC_IMPRESSUM_NAME: {
+		public: true,
+		static: true,
+		schema: z.string().trim().min(3),
+		description: 'Vor- und Nachname der verantwortlichen Person (Impressum, Datenschutz)'
+	},
+	PUBLIC_IMPRESSUM_STRASSE: {
+		public: true,
+		static: true,
+		schema: z.string().trim().min(3),
+		description: 'Straße und Hausnummer einer ladungsfähigen Anschrift (kein Postfach)'
+	},
+	PUBLIC_IMPRESSUM_ORT: {
+		public: true,
+		static: true,
+		schema: z.string().trim().min(3),
+		description: 'Postleitzahl und Ort, z. B. „12345 Musterstadt“'
+	},
+	PUBLIC_IMPRESSUM_EMAIL: {
+		public: true,
+		static: true,
+		schema: z.email(),
+		description: 'E-Mail-Adresse für Kontakt und Datenschutzanfragen'
+	},
+	PUBLIC_IMPRESSUM_TELEFON: {
+		public: true,
+		static: true,
+		schema: (value) => value?.trim() || undefined,
+		description: 'Telefonnummer (optional)'
 	}
 });
