@@ -19,6 +19,7 @@
 		leereWerte,
 		markierungAus,
 		pruefe,
+		TB_FEHLER,
 		werteAusExtraktion,
 		type FormFehler,
 		type Markierung
@@ -183,10 +184,7 @@
 			return;
 		}
 		if (werte.teilnahmebedingungen.trim() && !tbLink) {
-			fehler = {
-				...fehler,
-				teilnahmebedingungen: 'Bitte einen vollständigen Link (https://…) angeben.'
-			};
+			fehler = { ...fehler, teilnahmebedingungen: TB_FEHLER };
 			return;
 		}
 		if (!hatInhalt) {
@@ -410,6 +408,12 @@
 										<p class="alert-warn">
 											Die Teilnahmebedingungen ließen sich nicht lesen ({kiTb.grund}). Die KI hat
 											nur den Post ausgewertet.
+										</p>
+									{/if}
+									{#if markiert.teilnahmebedingungen && !werte.teilnahmebedingungen.trim()}
+										<p class="alert-info">
+											Trag den Link zu den Teilnahmebedingungen (z. B. aus der Bio) oben ein und
+											tippe noch einmal auf „Mit KI ausfüllen“, dann liest die KI sie mit.
 										</p>
 									{/if}
 									{#if kiErgebnis.warnungen.length > 0}

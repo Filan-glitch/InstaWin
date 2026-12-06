@@ -49,7 +49,15 @@ export const GiveawayExtraction = z.object({
 	teilnahmebedingungen_url: z
 		.string()
 		.nullable()
-		.describe('Vollständiger Link zu den Teilnahmebedingungen, null wenn keiner sichtbar ist'),
+		.describe(
+			'Link zu den Teilnahmebedingungen, auch ohne https:// (z. B. www.marke.de/tb); null wenn keiner sichtbar ist'
+		),
+	teilnahmebedingungen_hinweis: z
+		.string()
+		.nullable()
+		.describe(
+			'Kurzer Hinweis auf Deutsch, wo die Teilnahmebedingungen laut Post stehen, wenn kein Link dasteht, z. B. „Teilnahmebedingungen über den Link in der Bio“; sonst null'
+		),
 	warnungen: z
 		.array(z.string())
 		.describe('Kurze Hinweise auf Deutsch, z. B. Kauf nötig oder Fake-Verdacht'),
@@ -111,27 +119,51 @@ function gueltigesEnde(value: string | null): string | null {
 	return passt ? m[0] : null;
 }
 
-/** Vollständiger http(s)-Link mit höchstens 500 Zeichen, sonst `null`. */
+const MIT_SCHEMA = /^[a-z][a-z\d+.-]*:\/\//i;
+const DOMAIN = /^([a-z\d-]+\.)+[a-z][a-z\d-]+$/i;
+
+/**
+ * http(s)-Link mit höchstens 500 Zeichen, sonst `null`. In Posts stehen Links oft ohne Schema
+ * („www.marke.de/tb“, „marke.de/tb“); dann wird `https://` ergänzt, sofern es nach einer Domain aussieht.
+ */
 export function gueltigeUrl(value: string | null | undefined): string | null {
-	const t = value?.trim();
+	let t = value?.trim();
 	if (!t || t.length > 500) return null;
+	const ohneSchema = !MIT_SCHEMA.test(t);
+	if (ohneSchema) t = `https://${t.replace(/^\/\//, '').replace(/[.,;:!?]+$/, '')}`;
 	try {
 		const url = new URL(t);
-		return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null;
+		if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+		// Ohne Schema nur echte Domains: „Teilnahmebedingungen“ oder „mailto:a@b.de“ sind keine Links.
+		if (ohneSchema && (url.username || url.password || !DOMAIN.test(url.hostname))) return null;
+		return url.href.length <= 500 ? url.href : null;
 	} catch {
 		return null;
 	}
 }
 
-/** Bringt die Antwort der KI in eine Form, die Formular und Datenbank-Constraints sicher einhält. */
-export function normalisiere(roh: GiveawayExtraction): Extraktion {
+/**
+ * Bringt die Antwort der KI in eine Form, die Formular und Datenbank-Constraints sicher einhält.
+ * `festerTbLink` ist ein Link zu den Teilnahmebedingungen, der schon feststeht (vom Nutzer
+ * eingetragen oder bereits geladen); er gilt dann statt dem, was die KI nennt.
+ */
+export function normalisiere(
+	roh: GiveawayExtraction,
+	festerTbLink: string | null = null
+): Extraktion {
 	const unsicher = new Set(roh.unsichere_felder);
 
 	const ende = gueltigesEnde(roh.ende);
 	if (roh.ende && !ende) unsicher.add('ende');
 
-	const tbUrl = gueltigeUrl(roh.teilnahmebedingungen_url);
-	if (roh.teilnahmebedingungen_url && !tbUrl) unsicher.add('teilnahmebedingungen_url');
+	const tbUrl = festerTbLink ?? gueltigeUrl(roh.teilnahmebedingungen_url);
+	if (festerTbLink) unsicher.delete('teilnahmebedingungen_url');
+	else if (roh.teilnahmebedingungen_url && !tbUrl) unsicher.add('teilnahmebedingungen_url');
+
+	// „Teilnahmebedingungen über den Link in der Bio“: als Hinweis behalten und das Feld markieren,
+	// damit jemand den Link von Hand nachträgt.
+	const tbHinweis = tbUrl ? null : text(roh.teilnahmebedingungen_hinweis, 200);
+	if (tbHinweis) unsicher.add('teilnahmebedingungen_url');
 
 	let minAlter = roh.min_alter;
 	if (minAlter !== null && (!Number.isInteger(minAlter) || minAlter < 0 || minAlter > 99)) {
@@ -140,7 +172,9 @@ export function normalisiere(roh: GiveawayExtraction): Extraktion {
 	}
 
 	const warnungen = [
-		...new Set(roh.warnungen.map((w) => text(w, 200)).filter((w): w is string => !!w))
+		...new Set(
+			[tbHinweis, ...roh.warnungen.map((w) => text(w, 200))].filter((w): w is string => !!w)
+		)
 	].slice(0, 10);
 
 	return {

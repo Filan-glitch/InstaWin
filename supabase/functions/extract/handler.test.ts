@@ -23,6 +23,7 @@ const ROH: GiveawayExtraction = {
 	min_alter: 18,
 	aufgaben: ['folgen', 'kommentieren'],
 	teilnahmebedingungen_url: 'Link in Bio',
+	teilnahmebedingungen_hinweis: null,
 	warnungen: ['Kauf nötig', ''],
 	unsichere_felder: []
 };
@@ -492,6 +493,84 @@ Deno.test('Zweiter Durchlauf scheitert: erstes Ergebnis bleibt', async () => {
 		protokoll.map((p) => p.ok),
 		[true, false]
 	);
+});
+
+Deno.test('TB-Link ohne https im Post: mit https laden und mitlesen', async () => {
+	const ohneSchema = 'www.marke.example/teilnahmebedingungen';
+	const mitSchema = `https://${ohneSchema}`;
+	const { handle, aufrufe, geladen } = setup({
+		antwort: {
+			stop_reason: 'end_turn',
+			parsed_output: { ...ROH, teilnahmebedingungen_url: ohneSchema },
+			usage
+		},
+		danach: [
+			{
+				stop_reason: 'end_turn',
+				parsed_output: { ...NACH_TB, teilnahmebedingungen_url: ohneSchema },
+				usage
+			}
+		],
+		tb: { [mitSchema]: { art: 'text', text: TB_TEXT } }
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, { gelesen: true, gefunden: true });
+	assert.equal(body.daten.teilnahmebedingungen_url, mitSchema);
+	assert.equal(body.daten.ende, '2026-12-20T18:00');
+	assert.deepEqual(geladen, [mitSchema]);
+	assert.equal(aufrufe.length, 2);
+	assert.ok(nachricht(aufrufe[1]).text.includes(`Teilnahmebedingungen von ${mitSchema}:`));
+});
+
+Deno.test('Eigener TB-Link ohne https wird akzeptiert und mit https geladen', async () => {
+	const { handle, geladen } = setup({ tb: { [TB_URL]: { art: 'text', text: TB_TEXT } } });
+	const res = await handle(
+		anfrage({ ...GUELTIG, teilnahmebedingungen_url: 'marke.example/teilnahmebedingungen' })
+	);
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.deepEqual(body.teilnahmebedingungen, { gelesen: true, gefunden: false });
+	assert.equal(body.daten.teilnahmebedingungen_url, TB_URL);
+	assert.deepEqual(geladen, [TB_URL]);
+});
+
+const LINK_IN_BIO: GiveawayExtraction = {
+	...ROH,
+	teilnahmebedingungen_url: null,
+	teilnahmebedingungen_hinweis: 'Teilnahmebedingungen über den Link in der Bio'
+};
+
+Deno.test('„Link in Bio“: Hinweis als erste Warnung, Feld markiert, nichts geladen', async () => {
+	const { handle, geladen, aufrufe } = setup({
+		antwort: { stop_reason: 'end_turn', parsed_output: LINK_IN_BIO, usage }
+	});
+	const res = await handle(anfrage(GUELTIG));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.equal(body.teilnahmebedingungen, null);
+	assert.equal(body.daten.teilnahmebedingungen_url, null);
+	assert.deepEqual(body.daten.warnungen, [
+		'Teilnahmebedingungen über den Link in der Bio',
+		'Kauf nötig'
+	]);
+	assert.deepEqual(body.daten.unsichere_felder, ['teilnahmebedingungen_url']);
+	assert.equal(geladen.length, 0);
+	assert.equal(aufrufe.length, 1);
+});
+
+Deno.test('„Link in Bio“ mit eigenem TB-Link: kein Hinweis, keine Markierung', async () => {
+	const { handle } = setup({
+		antwort: { stop_reason: 'end_turn', parsed_output: LINK_IN_BIO, usage },
+		tb: { [TB_URL]: { art: 'text', text: TB_TEXT } }
+	});
+	const res = await handle(anfrage({ ...GUELTIG, teilnahmebedingungen_url: TB_URL }));
+	assert.equal(res.status, 200);
+	const body = await res.json();
+	assert.equal(body.daten.teilnahmebedingungen_url, TB_URL);
+	assert.deepEqual(body.daten.warnungen, ['Kauf nötig']);
+	assert.deepEqual(body.daten.unsichere_felder, []);
 });
 
 Deno.test('Instagram-Links gelten nicht als Teilnahmebedingungen zum Laden', async () => {

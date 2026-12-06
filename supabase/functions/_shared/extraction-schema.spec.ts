@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GiveawayExtraction, normalisiere } from './extraction-schema.ts';
+import { GiveawayExtraction, gueltigeUrl, normalisiere } from './extraction-schema.ts';
 
 const basis: GiveawayExtraction = {
 	ist_gewinnspiel: true,
@@ -11,17 +11,94 @@ const basis: GiveawayExtraction = {
 	min_alter: 18,
 	aufgaben: ['folgen'],
 	teilnahmebedingungen_url: 'https://marke.example/tb',
+	teilnahmebedingungen_hinweis: null,
 	warnungen: [],
 	unsichere_felder: []
 };
 
+describe('gueltigeUrl', () => {
+	it('ergänzt https:// bei Links ohne Schema', () => {
+		expect(gueltigeUrl('www.marke.de/tb')).toBe('https://www.marke.de/tb');
+		expect(gueltigeUrl(' marke.de/teilnahmebedingungen. ')).toBe(
+			'https://marke.de/teilnahmebedingungen'
+		);
+		expect(gueltigeUrl('WWW.Marke.de')).toBe('https://www.marke.de/');
+		expect(gueltigeUrl('//marke.de/tb')).toBe('https://marke.de/tb');
+	});
+
+	it('lässt vollständige Links, wie sie sind', () => {
+		expect(gueltigeUrl('http://marke.de/tb')).toBe('http://marke.de/tb');
+		expect(gueltigeUrl('HTTPS://marke.de/tb?x=1')).toBe('https://marke.de/tb?x=1');
+	});
+
+	it('lehnt alles ab, was kein Link ist', () => {
+		for (const wert of [
+			'Link in Bio',
+			'siehe Website',
+			'Teilnahmebedingungen',
+			'z.B.',
+			'javascript:alert(1)',
+			'mailto:info@marke.de',
+			'ftp://marke.de/tb',
+			'',
+			null,
+			`www.marke.de/${'x'.repeat(500)}`
+		]) {
+			expect(gueltigeUrl(wert), String(wert)).toBeNull();
+		}
+	});
+});
+
 describe('normalisiere', () => {
 	it('lässt gültige Werte unverändert', () => {
-		expect(normalisiere(basis)).toEqual({
+		const erwartet: Partial<GiveawayExtraction> = { ...basis };
+		delete erwartet.teilnahmebedingungen_hinweis;
+		expect(normalisiere(basis)).toEqual(erwartet);
+	});
+
+	it('übernimmt Links zu den Teilnahmebedingungen auch ohne https://', () => {
+		const ergebnis = normalisiere({ ...basis, teilnahmebedingungen_url: 'www.marke.de/tb' });
+		expect(ergebnis.teilnahmebedingungen_url).toBe('https://www.marke.de/tb');
+		expect(ergebnis.unsichere_felder).toEqual([]);
+	});
+
+	it('macht „Link in Bio“ zum ersten Hinweis und markiert das Feld', () => {
+		const ergebnis = normalisiere({
 			...basis,
-			teilnahmebedingungen_url: 'https://marke.example/tb',
-			ende_unsicher: true
+			teilnahmebedingungen_url: null,
+			teilnahmebedingungen_hinweis: ' Teilnahmebedingungen über den Link in der Bio ',
+			warnungen: ['Kauf nötig', 'Teilnahmebedingungen über den Link in der Bio']
 		});
+		expect(ergebnis.teilnahmebedingungen_url).toBeNull();
+		expect(ergebnis.warnungen).toEqual([
+			'Teilnahmebedingungen über den Link in der Bio',
+			'Kauf nötig'
+		]);
+		expect(ergebnis.unsichere_felder).toEqual(['teilnahmebedingungen_url']);
+	});
+
+	it('braucht keinen Hinweis, wenn ein Link da ist', () => {
+		const ergebnis = normalisiere({
+			...basis,
+			teilnahmebedingungen_hinweis: 'Teilnahmebedingungen über den Link in der Bio'
+		});
+		expect(ergebnis.warnungen).toEqual([]);
+		expect(ergebnis.unsichere_felder).toEqual([]);
+	});
+
+	it('ein fester Link gilt statt dem der KI, ohne Hinweis und ohne Markierung', () => {
+		const ergebnis = normalisiere(
+			{
+				...basis,
+				teilnahmebedingungen_url: 'Link in Bio',
+				teilnahmebedingungen_hinweis: 'Teilnahmebedingungen über den Link in der Bio',
+				unsichere_felder: ['teilnahmebedingungen_url', 'gewinn']
+			},
+			'https://marke.example/eigene-tb'
+		);
+		expect(ergebnis.teilnahmebedingungen_url).toBe('https://marke.example/eigene-tb');
+		expect(ergebnis.warnungen).toEqual([]);
+		expect(ergebnis.unsichere_felder).toEqual(['gewinn']);
 	});
 
 	it('verwirft unmögliche Enddaten und markiert das Feld', () => {

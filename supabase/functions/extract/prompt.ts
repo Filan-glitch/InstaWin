@@ -33,7 +33,8 @@ So füllst du die Felder:
   - newsletter: Newsletter abonnieren oder sich auf einer Website registrieren
   - kauf: etwas kaufen oder bestellen
   - sonstiges: alles andere (z. B. Foto hochladen, Formular ausfüllen)
-- teilnahmebedingungen_url: nur ein vollständiger Link (https://…) zu den Teilnahmebedingungen, der im Text oder auf einem Screenshot steht oder dir angegeben wurde. „Link in Bio“ oder „siehe Website“ heißt null.
+- teilnahmebedingungen_url: der Link zu den Teilnahmebedingungen, der im Text oder auf einem Screenshot steht oder dir angegeben wurde. Auch ohne https:// (z. B. „www.marke.de/teilnahmebedingungen“ oder „marke.de/tb“); übernimm ihn so, wie er dasteht, nicht als Warnung. Ein Verweis ohne Link („Link in Bio“, „siehe Website“) heißt null.
+- teilnahmebedingungen_hinweis: Verweist der Post auf Teilnahmebedingungen, ohne dass ein Link dasteht (z. B. „Teilnahmebedingungen unter dem Link in unserer Bio“ oder „auf unserer Website“), ein kurzer Hinweis wie „Teilnahmebedingungen über den Link in der Bio“. Steht ein Link da oder erwähnt der Post keine Teilnahmebedingungen, null. Schreib diesen Hinweis nicht zusätzlich in warnungen.
 - warnungen: kurze Hinweise auf Deutsch (je höchstens 80 Zeichen, höchstens 5), nur mit Anlass im Post oder in den Teilnahmebedingungen:
   - „Kauf nötig“, wenn die Teilnahme einen Kauf voraussetzt.
   - Hinweise auf Fake-Gewinnspiele: Aufforderung, einen Link anzuklicken oder Daten per Direktnachricht zu schicken; Gebühren oder Zahlungsdaten für den Gewinn; „Du hast gewonnen“-Nachrichten; ein Account, der eine bekannte Marke nachahmt (z. B. leicht abweichender Name); ein unrealistischer Gewinn für einen kleinen Account.
